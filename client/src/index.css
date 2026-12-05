@@ -1,0 +1,190 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #FAF8F1;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EEF2E5;
+  --border-subtle: #E7E6DA;
+  --text-primary: #292D27;
+  --text-muted: #6C7167;
+  --text-heading: #193A22;
+  --brand-primary: #254C2B;
+  --brand-deep: #193A22;
+  --brand-leaf: #6F963C;
+  --brand-lime: #B8D66B;
+  --accent-orange: #F39A35;
+}
+
+.dark {
+  --bg-canvas: #0E1511;
+  --bg-surface: #16211A;
+  --bg-subtle: #1D2C23;
+  --border-subtle: #283A2F;
+  --text-primary: #EEF2EE;
+  --text-muted: #9BA89E;
+  --text-heading: #E8F2EA;
+  --brand-primary: #2E5E36;
+  --brand-deep: #111D15;
+  --brand-leaf: #7EA846;
+  --brand-lime: #B8D66B;
+  --accent-orange: #F39A35;
+}
+
+@theme {
+  --color-forest-green: var(--brand-primary);
+  --color-deep-forest: var(--brand-deep);
+  --color-leaf-green: var(--brand-leaf);
+  --color-fresh-lime: var(--brand-lime);
+  --color-warm-cream: var(--bg-canvas);
+  --color-soft-white: var(--bg-surface);
+  --color-pale-sage: var(--bg-subtle);
+  --color-soft-border: var(--border-subtle);
+  --color-charcoal: var(--text-primary);
+  --color-muted-text: var(--text-muted);
+  --color-heading-ink: var(--text-heading);
+  --color-citrus-orange: var(--accent-orange);
+
+  --font-display: "Inter", system-ui, -apple-system, sans-serif;
+  --font-serif-store: "DM Serif Display", Georgia, serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.font-serif-store {
+  font-family: var(--font-serif-store);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Hide scrollbars cleanly while preserving full mouse/touch/keyboard scrolling */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* FRESHORA Hero Floating Fruit & Bottle Keyframes (4s-7s smooth cycles) */
+@keyframes heroBottleEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes floatVertical {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes floatRotateSlow {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(7deg);
+  }
+}
+
+@keyframes floatDiagonal {
+  0%, 100% {
+    transform: translate(0px, 0px);
+  }
+  50% {
+    transform: translate(7px, -9px);
+  }
+}
+
+@keyframes swayGentle {
+  0%, 100% {
+    transform: rotate(-3deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(4deg) translateY(-6px);
+  }
+}
+
+@keyframes floatDroplet {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translateY(-7px) scale(1.06);
+    opacity: 0.95;
+  }
+}
+
+@keyframes backdropBreathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+.animate-backdrop-breathe {
+  animation: backdropBreathe 7s ease-in-out infinite;
+}
+
+.hero-photo-blend {
+  -webkit-mask-image: radial-gradient(ellipse 86% 90% at 50% 50%, #000 68%, transparent 100%);
+  mask-image: radial-gradient(ellipse 86% 90% at 50% 50%, #000 68%, transparent 100%);
+}
+
+.animate-hero-bottle {
+  animation: heroBottleEnter 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-float-vertical {
+  animation: floatVertical 5.4s ease-in-out infinite;
+}
+.animate-float-rotate {
+  animation: floatRotateSlow 6.8s ease-in-out infinite;
+}
+.animate-float-diagonal {
+  animation: floatDiagonal 6.1s ease-in-out infinite;
+}
+.animate-sway-gentle {
+  animation: swayGentle 5.0s ease-in-out infinite;
+}
+.animate-float-droplet {
+  animation: floatDroplet 4.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

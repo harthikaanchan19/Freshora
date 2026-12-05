@@ -1,0 +1,511 @@
+import crypto from 'crypto';
+import { Router } from 'express';
+import { getSupabaseAdmin } from '../config/supabase.js';
+import { optionalCustomer } from '../middleware/customerAuth.js';
+import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
+
+const router = Router();
+
+const STORE_PRODUCT_SELECT = `
+  id, name, slug, sku, short_description, full_description, flavour_color_hex,
+  status, is_featured, is_bestseller, storage_instructions, shelf_life_info,
+  freshness_info, nutrition_info, allergen_info, seo_title, seo_description, created_at,
+  product_categories ( category_id, is_primary, categories:category_id ( id, name, slug ) ),
+  product_variants ( id, variant_label, volume_ml, pack_quantity, sku, selling_price, mrp, stock_quantity, is_default, is_active, display_order ),
+  product_media ( id, bucket_name, object_path, alt_text, display_order, is_primary ),
+  product_ingredients ( ingredient_id, percentage_or_note, display_order, ingredients:ingredient_id ( id, name, description, allergen_flag, allergen_note ) )
+`;
+
+function formatStoreProduct(supabase, product) {
+  if (!product) return null;
+  const media = (product.product_media || [])
+    .slice()
+    .sort((a, b) => a.display_order - b.display_order)
+    .map((m) => {
+      const { data } = supabase.storage
+        .from(m.bucket_name || 'product-media')
+        .getPublicUrl(m.object_path);
+      return { ...m, public_url: data?.publicUrl || null };
+    });
+
+  const variants = (product.product_variants || [])
+    .filter((v) => v.is_active)
+    .slice()
+    .sort((a, b) => a.display_order - b.display_order);
+
+  return {
+    ...product,
+    product_media: media,
+    product_variants: variants,
+  };
+}
+
+function sanitizeSearchTerm(raw) {
+  return String(raw)
+    .trim()
+    .replace(/[,()]/g, ' ')
+    .replace(/[%_\\]/g, (ch) => `\\${ch}`)
+    .trim();
+}
+
+router.get(
+  '/home',
+  asyncHandler(async (_req, res) => {
+    const supabase = getSupabaseAdmin();
+    const nowIso = new Date().toISOString();
+
+    const [bannersRes, categoriesRes, productsRes, brandRes, bizRes] = await Promise.all([
+      supabase
+        .from('homepage_banners')
+        .select('*')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true }),
+      supabase
+        .from('categories')
+        .select('id, parent_id, name, slug, description, image_bucket, image_object_path, icon_name, display_order')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true })
+        .order('name', { ascending: true }),
+      supabase
+        .from('products')
+        .select(STORE_PRODUCT_SELECT)
+        .eq('status', 'active')
+        .order('created_at', { ascending: false })
+        .limit(24),
+      supabase
+        .from('brand_profile')
+        .select('brand_name, tagline, description, support_email, support_phone, city, state, country, website_url, instagram_url, facebook_url')
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('business_settings')
+        .select('store_display_name, currency_code, announcement_text, announcement_is_active')
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    const rawBanners = (bannersRes.data || []).filter((b) => {
+      if (b.starts_at && b.starts_at > nowIso) return false;
+      if (b.ends_at && b.ends_at < nowIso) return false;
+      return true;
+    });
+
+    const banners = rawBanners.map((b) => ({
+      ...b,
+      desktop_image_url: b.desktop_image_path
+        ? supabase.storage.from(b.desktop_image_bucket || 'product-media').getPublicUrl(b.desktop_image_path).data?.publicUrl
+        : null,
+      mobile_image_url: b.mobile_image_path
+        ? supabase.storage.from(b.mobile_image_bucket || 'product-media').getPublicUrl(b.mobile_image_path).data?.publicUrl
+        : null,
+    }));
+
+    const categories = (categoriesRes.data || []).map((c) => ({
+      ...c,
+      image_url: c.image_object_path
+        ? supabase.storage.from(c.image_bucket || 'product-media').getPublicUrl(c.image_object_path).data?.publicUrl
+        : null,
+    }));
+
+    const activeProducts = (productsRes.data || []).map((p) => formatStoreProduct(supabase, p));
+    const bestsellers = activeProducts.filter((p) => p.is_bestseller).slice(0, 8);
+    const featured = activeProducts.filter((p) => p.is_featured).slice(0, 8);
+
+    res.json({
+      banners,
+      categories,
+      bestsellers: bestsellers.length > 0 ? bestsellers : activeProducts.slice(0, 8),
+      featured,
+      brand: brandRes.data || null,
+      business: bizRes.data || null,
+    });
+  })
+);
+
+router.get(
+  '/categories',
+  asyncHandler(async (_req, res) => {
+    const supabase = getSupabaseAdmin();
+    const [catRes, pcRes] = await Promise.all([
+      supabase
+        .from('categories')
+        .select('id, parent_id, name, slug, description, image_bucket, image_object_path, icon_name, display_order')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true })
+        .order('name', { ascending: true }),
+      supabase
+        .from('product_categories')
+        .select('category_id, products:product_id ( id, status )'),
+    ]);
+
+    const counts = {};
+    (pcRes.data || []).forEach((row) => {
+      if (row.products?.status === 'active') {
+        counts[row.category_id] = (counts[row.category_id] || 0) + 1;
+      }
+    });
+
+    const categories = (assertSupabaseOk(catRes, 'Failed to fetch categories') || []).map((c) => ({
+      ...c,
+      product_count: counts[c.id] || 0,
+      image_url: c.image_object_path
+        ? supabase.storage.from(c.image_bucket || 'product-media').getPublicUrl(c.image_object_path).data?.publicUrl
+        : null,
+    }));
+
+    res.json({ categories });
+  })
+);
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+router.get(
+  '/products',
+  asyncHandler(async (req, res) => {
+    const {
+      search,
+      category,
+      min_price,
+      max_price,
+      in_stock,
+      sort = 'newest',
+      page = 1,
+      limit = 12,
+    } = req.query;
+
+    const supabase = getSupabaseAdmin();
+    let query = supabase.from('products').select(STORE_PRODUCT_SELECT).eq('status', 'active');
+
+    let categoryFilterProductIds = null;
+    if (category && String(category).trim()) {
+      const catInput = String(category).trim();
+      const catQuery = supabase
+        .from('categories')
+        .select('id')
+        .eq('is_active', true);
+
+      const { data: cat, error: catError } = UUID_REGEX.test(catInput)
+        ? await catQuery.eq('id', catInput).maybeSingle()
+        : await catQuery.eq('slug', catInput.toLowerCase()).maybeSingle();
+
+      if (catError) {
+        throw new AppError(catError.message || 'Failed to resolve category', 400);
+      }
+
+      if (!cat) {
+        return res.json({ products: [], total: 0, page: 1, limit: Number(limit) || 12 });
+      }
+
+      const { data: childCats } = await supabase
+        .from('categories')
+        .select('id')
+        .eq('parent_id', cat.id)
+        .eq('is_active', true);
+
+      const targetCatIds = [cat.id, ...(childCats || []).map((c) => c.id)];
+      const { data: pcRows } = await supabase
+        .from('product_categories')
+        .select('product_id')
+        .in('category_id', targetCatIds);
+
+      categoryFilterProductIds = [...new Set((pcRows || []).map((r) => r.product_id))];
+      if (categoryFilterProductIds.length === 0) {
+        return res.json({ products: [], total: 0, page: 1, limit: Number(limit) || 12 });
+      }
+      query = query.in('id', categoryFilterProductIds);
+    }
+
+    if (search && String(search).trim()) {
+      const safeTerm = sanitizeSearchTerm(search);
+      if (safeTerm) {
+        const pattern = `%${safeTerm}%`;
+        const [catMatchRes, variantMatchRes] = await Promise.all([
+          supabase.from('categories').select('id').ilike('name', pattern).eq('is_active', true).limit(20),
+          supabase.from('product_variants').select('product_id').ilike('sku', pattern).eq('is_active', true).limit(50),
+        ]);
+
+        const matchedIds = new Set((variantMatchRes.data || []).map((v) => v.product_id).filter(Boolean));
+        const catIds = (catMatchRes.data || []).map((c) => c.id);
+        if (catIds.length > 0) {
+          const pcRes = await supabase.from('product_categories').select('product_id').in('category_id', catIds);
+          (pcRes.data || []).forEach((pc) => pc.product_id && matchedIds.add(pc.product_id));
+        }
+
+        const orClauses = [
+          `name.ilike.${pattern}`,
+          `slug.ilike.${pattern}`,
+          `sku.ilike.${pattern}`,
+          `short_description.ilike.${pattern}`,
+          `full_description.ilike.${pattern}`,
+        ];
+        if (matchedIds.size > 0) {
+          orClauses.push(`id.in.(${Array.from(matchedIds).join(',')})`);
+        }
+        query = query.or(orClauses.join(','));
+      }
+    }
+
+    const rawProducts = assertSupabaseOk(await query, 'Failed to fetch products');
+    let products = rawProducts.map((p) => formatStoreProduct(supabase, p));
+
+    // Apply variant-level price & stock filters cleanly
+    const minP = min_price !== undefined && min_price !== '' ? Number(min_price) : null;
+    const maxP = max_price !== undefined && max_price !== '' ? Number(max_price) : null;
+    const onlyInStock = in_stock === 'true';
+
+    if (minP !== null && maxP !== null && minP > maxP) {
+      throw new AppError('Minimum price cannot exceed maximum price', 400);
+    }
+
+    products = products.filter((p) => {
+      const variants = p.product_variants || [];
+      if (onlyInStock && !variants.some((v) => v.stock_quantity > 0)) return false;
+      if (minP !== null || maxP !== null) {
+        if (variants.length === 0) return false;
+        const minVarPrice = Math.min(...variants.map((v) => Number(v.selling_price)));
+        if (minP !== null && minVarPrice < minP) return false;
+        if (maxP !== null && minVarPrice > maxP) return false;
+      }
+      return true;
+    });
+
+    const getSortPrice = (p) => {
+      const variants = p.product_variants || [];
+      const def = variants.find((v) => v.is_default) || variants[0];
+      return def ? Number(def.selling_price) : null;
+    };
+
+    if (sort === 'price_asc') {
+      products.sort((a, b) => (getSortPrice(a) ?? Infinity) - (getSortPrice(b) ?? Infinity));
+    } else if (sort === 'price_desc') {
+      products.sort((a, b) => (getSortPrice(b) ?? -Infinity) - (getSortPrice(a) ?? -Infinity));
+    } else if (sort === 'name_asc') {
+      products.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (sort === 'name_desc') {
+      products.sort((a, b) => b.name.localeCompare(a.name));
+    } else if (sort === 'oldest') {
+      products.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    } else {
+      products.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    }
+
+    const pageNum = Math.max(1, Number(page) || 1);
+    const limitNum = Math.min(48, Math.max(1, Number(limit) || 12));
+    const total = products.length;
+    const paginated = products.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+
+    res.json({ products: paginated, total, page: pageNum, limit: limitNum });
+  })
+);
+
+router.get(
+  '/products/:slug',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const { data: rawProduct, error } = await supabase
+      .from('products')
+      .select(STORE_PRODUCT_SELECT)
+      .eq('slug', req.params.slug)
+      .eq('status', 'active')
+      .maybeSingle();
+
+    if (error) throw new AppError(error.message, 400);
+    if (!rawProduct) throw new AppError('Product not found', 404);
+
+    const product = formatStoreProduct(supabase, rawProduct);
+
+    // Fetch approved reviews if table exists
+    let reviews = [];
+    const reviewsRes = await supabase
+      .from('product_reviews')
+      .select('id, rating, title, comment, is_verified_purchase, created_at, customers:customer_id ( full_name )')
+      .eq('product_id', product.id)
+      .eq('moderation_status', 'approved')
+      .order('created_at', { ascending: false });
+
+    if (!reviewsRes.error && Array.isArray(reviewsRes.data)) {
+      reviews = reviewsRes.data;
+    }
+
+    const reviewCount = reviews.length;
+    const averageRating =
+      reviewCount > 0
+        ? Number((reviews.reduce((s, r) => s + Number(r.rating), 0) / reviewCount).toFixed(1))
+        : null;
+
+    // Fetch related active products
+    const { data: relatedRaw } = await supabase
+      .from('products')
+      .select(STORE_PRODUCT_SELECT)
+      .eq('status', 'active')
+      .neq('id', product.id)
+      .limit(4);
+
+    res.json({
+      product,
+      reviews,
+      reviewSummary: { count: reviewCount, averageRating },
+      relatedProducts: (relatedRaw || []).map((p) => formatStoreProduct(supabase, p)),
+    });
+  })
+);
+
+router.get(
+  '/ingredients',
+  asyncHandler(async (_req, res) => {
+    const supabase = getSupabaseAdmin();
+    const ingredients = assertSupabaseOk(
+      await supabase
+        .from('ingredients')
+        .select('id, name, description, allergen_flag, allergen_note')
+        .eq('is_active', true)
+        .order('name', { ascending: true }),
+      'Failed to fetch ingredients'
+    );
+    res.json({ ingredients: ingredients || [] });
+  })
+);
+
+router.get(
+  '/settings',
+  asyncHandler(async (_req, res) => {
+    const supabase = getSupabaseAdmin();
+    const [brandRes, bizRes, shipRes, zonesRes] = await Promise.all([
+      supabase
+        .from('brand_profile')
+        .select('brand_name, tagline, description, support_email, support_phone, city, state, country, website_url, instagram_url, facebook_url')
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('business_settings')
+        .select('store_display_name, currency_code, timezone, announcement_text, announcement_is_active')
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('shipping_settings')
+        .select('is_home_delivery_enabled, is_store_pickup_enabled, default_delivery_charge, free_delivery_threshold, delivery_time_slots, delivery_notes, is_configured')
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('serviceable_zones')
+        .select('id, area_name, postal_code, city, state, delivery_charge_override')
+        .eq('is_active', true)
+        .order('area_name', { ascending: true }),
+    ]);
+
+    res.json({
+      brand: brandRes.data || null,
+      business: bizRes.data || null,
+      shipping: shipRes.error ? null : shipRes.data || null,
+      serviceableZones: zonesRes.error ? [] : zonesRes.data || [],
+    });
+  })
+);
+
+router.post(
+  '/newsletter',
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new AppError('Please enter a valid email address', 400);
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { error } = await supabase
+      .from('newsletter_subscribers')
+      .upsert({ email, is_subscribed: true }, { onConflict: 'email' });
+
+    if (error) {
+      throw new AppError(error.message || 'Could not subscribe right now', 400);
+    }
+    res.status(201).json({ subscribed: true, email });
+  })
+);
+
+const ALLOWED_CONTACT_SUBJECTS = new Set([
+  'Product Enquiry',
+  'Order Support',
+  'Delivery Question',
+  'Feedback',
+  'Other',
+]);
+
+router.post(
+  '/contact',
+  optionalCustomer,
+  asyncHandler(async (req, res) => {
+    const fullName = String(req.body?.full_name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const rawPhone = req.body?.phone ? String(req.body.phone).trim() : '';
+    const subject = String(req.body?.subject || '').trim();
+    const message = String(req.body?.message || '').trim();
+
+    if (fullName.length < 2 || fullName.length > 120) {
+      throw new AppError('Please enter your full name (2–120 characters).', 400);
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new AppError('Please enter a valid email address.', 400);
+    }
+    if (rawPhone) {
+      const digits = rawPhone.replace(/\D/g, '');
+      if (!/^[\d\s+\-()]{7,20}$/.test(rawPhone) || digits.length < 7 || digits.length > 15) {
+        throw new AppError('Please enter a valid phone number.', 400);
+      }
+    }
+    if (!ALLOWED_CONTACT_SUBJECTS.has(subject)) {
+      throw new AppError('Please select a valid subject.', 400);
+    }
+    if (message.length < 10 || message.length > 2000) {
+      throw new AppError('Please enter a message between 10 and 2000 characters.', 400);
+    }
+
+    const fingerprint = crypto
+      .createHash('sha256')
+      .update(`${email}|${subject}|${message.toLowerCase()}`)
+      .digest('hex');
+
+    const supabase = getSupabaseAdmin();
+    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+
+    const { data: recentDuplicate, error: dupErr } = await supabase
+      .from('contact_messages')
+      .select('id')
+      .eq('submission_fingerprint', fingerprint)
+      .gte('created_at', fiveMinutesAgo)
+      .limit(1)
+      .maybeSingle();
+
+    if (dupErr) {
+      throw new AppError('Could not verify your submission. Please try again.', 500);
+    }
+    if (recentDuplicate) {
+      throw new AppError('We already received this message recently. Our team will get back to you soon.', 409);
+    }
+
+    const inserted = assertSupabaseOk(
+      await supabase
+        .from('contact_messages')
+        .insert({
+          customer_id: req.customer?.id || null,
+          full_name: fullName,
+          email,
+          phone: rawPhone || null,
+          subject,
+          message,
+          status: 'new',
+          submission_fingerprint: fingerprint,
+        })
+        .select('id, created_at')
+        .single(),
+      'Failed to send your message. Please try again.'
+    );
+
+    res.status(201).json({
+      submitted: true,
+      id: inserted.id,
+      created_at: inserted.created_at,
+    });
+  })
+);
+
+export default router;
