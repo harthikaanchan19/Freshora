@@ -1,63 +1,64 @@
-# FRESHORA — Admin Panel & Backend API (Phase 1)
+# Freshora
 
-**Brand:** FRESHORA — *Fresh Juice. Real Goodness.*  
-**Stack:** React + Vite + JavaScript + Tailwind CSS (`client/`), Node.js + Express.js (`server/`), Supabase PostgreSQL ([`database_setup.sql`](file:///h:/FRESHORA/database_setup.sql)).
+**Fresh Juice. Real Goodness.**
 
----
+FRESHORA is a full-stack e-commerce storefront and Admin Panel built with React, Vite, Tailwind CSS, Node.js/Express, Supabase, and Razorpay.
 
 ## Project Structure
 
-- `client/` — Responsive FRESHORA Admin Panel (React, Vite, JavaScript, Tailwind CSS)
-- `server/` — Express.js REST API & Supabase server-side integration
-- `database_setup.sql` — Consolidated Supabase PostgreSQL setup script (30 tables, RLS, storage, seed data)
-- `SUPABASE_SETUP_GUIDE.md` — Manual Supabase execution, verification & Super Admin bootstrap guide
-- `.ai/` — Project memory & architectural documentation
-- `.env.example`, `client/.env.example`, `server/.env.example` — Placeholder references
-
----
-
-## Where to Get & Paste Your Supabase Credentials
-
-In your [Supabase Dashboard](https://supabase.com/dashboard), open your project and go to **Project Settings** (gear icon):
-
-1. **Supabase Project URL:**  
-   Go to **Project Settings → Data API** (or **API**) and copy **Project URL** (`https://<project-ref>.supabase.co`).
-   - Paste into **`client/.env`** as `VITE_SUPABASE_URL`
-   - Paste into **`server/.env`** as `SUPABASE_URL`
-2. **Supabase Publishable Key (Frontend Safe):**  
-   Go to **Project Settings → API Keys** and copy the **Publishable key** (`sb_publishable_...`).
-   - Paste into **`client/.env`** as `VITE_SUPABASE_PUBLISHABLE_KEY`
-3. **Supabase Secret Key (Backend Only — NEVER put in `client/.env`):**  
-   Go to **Project Settings → API Keys** and reveal/copy your **Secret key** (`sb_secret_...`).
-   - Paste into **`server/.env`** as `SUPABASE_SECRET_KEY`
-
----
-
-## How to Run Frontend and Backend Separately
-
-### 1. Database Setup (Manual in Supabase)
-Follow [`SUPABASE_SETUP_GUIDE.md`](file:///h:/FRESHORA/SUPABASE_SETUP_GUIDE.md) to execute `database_setup.sql` and bootstrap your Super Admin user.
-
-### 2. Start Backend (`server/` on port 5000)
-```bash
-cd server
-npm install
-npm run dev
+```text
+FRESHORA/
+├── client/                 # Main combined project folder
+│   ├── src/                # React + Vite frontend
+│   ├── public/             # Static assets
+│   ├── server/             # Node.js + Express backend
+│   │   ├── src/            # API routes, middleware, config, utils
+│   │   ├── .env            # Backend-only secrets (never committed)
+│   │   └── package.json
+│   ├── .env                # Frontend public VITE_* variables (never committed)
+│   ├── package.json        # Combined scripts (npm run dev)
+│   └── vite.config.js
+├── migrations/             # Supabase SQL migrations
+└── database_setup.sql      # Initial schema setup
 ```
-Health endpoint: `http://localhost:5000/api/health` and database check: `http://localhost:5000/api/health/database`
 
-### 3. Start Frontend (`client/` on port 5173)
-In a separate terminal:
+## Installation
+
+1. Install frontend dependencies (including `concurrently`):
+   ```bash
+   cd client
+   npm install
+   ```
+2. Install backend dependencies:
+   ```bash
+   cd client/server
+   npm install
+   ```
+3. Configure environment variables:
+   - Copy `client/.env.example` to `client/.env` and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_API_BASE_URL=http://localhost:5000/api`.
+   - Copy `client/server/.env.example` to `client/server/.env` and set `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET`.
+
+## Development
+
+Run both the React + Vite frontend (`http://localhost:5173`) and Express backend (`http://localhost:5000`) together from `client/`:
+
 ```bash
 cd client
-npm install
 npm run dev
 ```
-Admin Panel URL: `http://localhost:5173`
 
----
+## Production Build
 
-## Security Notes
-- `client/.env` and `server/.env` are listed in `.gitignore` and must never be committed.
-- Never paste `SUPABASE_SECRET_KEY` into `client/.env` or any frontend code.
-- Every admin API endpoint verifies the Supabase Bearer JWT and checks `profiles.is_active` and `roles.is_admin_panel_access` on the Express server.
+Build the frontend bundle from `client/`:
+
+```bash
+cd client
+npm run build
+```
+
+Start the production backend server:
+
+```bash
+cd client/server
+npm start
+```

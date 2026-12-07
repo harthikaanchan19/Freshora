@@ -80,6 +80,29 @@ router.put(
     const supabase = getSupabaseAdmin();
     const existing = assertSupabaseOk(await supabase.from('shipping_settings').select('*').limit(1).maybeSingle());
 
+    const minDays =
+      req.body.estimated_delivery_min_days === '' ||
+      req.body.estimated_delivery_min_days === null ||
+      req.body.estimated_delivery_min_days === undefined
+        ? null
+        : Number(req.body.estimated_delivery_min_days);
+    const maxDays =
+      req.body.estimated_delivery_max_days === '' ||
+      req.body.estimated_delivery_max_days === null ||
+      req.body.estimated_delivery_max_days === undefined
+        ? null
+        : Number(req.body.estimated_delivery_max_days);
+
+    if (minDays !== null && (!Number.isInteger(minDays) || minDays < 0)) {
+      throw new AppError('Minimum delivery days must be a non-negative whole number', 400);
+    }
+    if (maxDays !== null && (!Number.isInteger(maxDays) || maxDays < 0)) {
+      throw new AppError('Maximum delivery days must be a non-negative whole number', 400);
+    }
+    if (minDays !== null && maxDays !== null && maxDays < minDays) {
+      throw new AppError('Maximum delivery days cannot be less than minimum delivery days', 400);
+    }
+
     const payload = {
       is_home_delivery_enabled: Boolean(req.body.is_home_delivery_enabled),
       is_store_pickup_enabled: Boolean(req.body.is_store_pickup_enabled),
@@ -91,6 +114,8 @@ router.put(
         req.body.free_delivery_threshold === '' || req.body.free_delivery_threshold === null
           ? null
           : Number(req.body.free_delivery_threshold),
+      estimated_delivery_min_days: minDays,
+      estimated_delivery_max_days: maxDays,
       delivery_time_slots: Array.isArray(req.body.delivery_time_slots) ? req.body.delivery_time_slots : [],
       delivery_notes: req.body.delivery_notes ?? null,
       is_configured: Boolean(req.body.is_configured),
@@ -118,10 +143,28 @@ router.put(
 router.post(
   '/shipping/zones',
   asyncHandler(async (req, res) => {
-    const { area_name, postal_code, city = 'Udupi', state = 'Karnataka', delivery_charge_override, is_active = false, notes } =
-      req.body;
+    const {
+      area_name,
+      postal_code,
+      city = 'Udupi',
+      state = 'Karnataka',
+      delivery_charge_override,
+      estimated_delivery_days_override,
+      is_active = false,
+      notes,
+    } = req.body;
     if (!area_name?.trim() || !postal_code?.trim()) {
       throw new AppError('Area name and postal code are required', 400);
+    }
+
+    const daysOverride =
+      estimated_delivery_days_override === '' ||
+      estimated_delivery_days_override === null ||
+      estimated_delivery_days_override === undefined
+        ? null
+        : Number(estimated_delivery_days_override);
+    if (daysOverride !== null && (!Number.isInteger(daysOverride) || daysOverride < 0)) {
+      throw new AppError('Estimated delivery days override must be a non-negative whole number', 400);
     }
 
     const supabase = getSupabaseAdmin();
@@ -137,6 +180,7 @@ router.post(
             delivery_charge_override === '' || delivery_charge_override === null || delivery_charge_override === undefined
               ? null
               : Number(delivery_charge_override),
+          estimated_delivery_days_override: daysOverride,
           is_active: Boolean(is_active),
           notes: notes || null,
         })

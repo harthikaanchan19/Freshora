@@ -4,14 +4,12 @@ import { requireAdmin } from '../middleware/auth.js';
 import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { createCustomerNotification } from '../utils/customerNotifications.js';
-import { refundRazorpayPayment } from '../utils/razorpay.js';
 
 const router = Router();
 router.use(requireAdmin);
 
 const ORDER_STATUSES = [
   'awaiting_payment',
-  'awaiting_admin_approval',
   'pending',
   'confirmed',
   'processing',
@@ -27,13 +25,12 @@ const ORDER_STATUSES = [
 
 const ALLOWED_ORDER_TRANSITIONS = {
   awaiting_payment: ['cancelled'],
-  awaiting_admin_approval: ['confirmed', 'rejected'],
-  pending: ['confirmed', 'rejected', 'cancelled'],
-  confirmed: ['processing', 'preparing', 'cancelled'],
-  processing: ['shipped', 'packed', 'cancelled'],
-  preparing: ['packed', 'shipped', 'cancelled'],
+  pending: ['cancelled'],
+  confirmed: ['processing', 'preparing', 'packed', 'shipped', 'cancelled'],
+  processing: ['packed', 'shipped', 'out_for_delivery', 'cancelled'],
+  preparing: ['packed', 'processing', 'shipped', 'cancelled'],
   packed: ['shipped', 'out_for_delivery', 'cancelled'],
-  shipped: ['delivered'],
+  shipped: ['out_for_delivery', 'delivered'],
   out_for_delivery: ['delivered'],
   delivered: ['refunded'],
   rejected: [],
@@ -92,6 +89,22 @@ router.get(
         totalPages,
       },
     });
+  })
+);
+
+router.get(
+  '/incomplete',
+  asyncHandler(async (_req, res) => {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from('orders')
+      .select('id, order_number, customer_id, order_status, payment_status, grand_total, created_at, order_items ( id )')
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error) throw new AppError(error.message, 500);
+    const incomplete = (data || []).filter((o) => !o.order_items || o.order_items.length === 0);
+    res.json({ incompleteOrders: incomplete });
   })
 );
 
@@ -184,7 +197,12 @@ router.patch(
 
     const supabase = getSupabaseAdmin();
     const existing = assertSupabaseOk(
-      await supabase.from('orders').select('*').eq('id', id).maybeSingle(),
+      await supabase
+        .from('orders')
+        .select('*, order_items ( id, variant_id, quantity ), payment_records ( * )')
+        .eq('id', id)
+        .is('deleted_at', null)
+        .maybeSingle(),
       'Failed to look up order'
     );
     if (!existing) throw new AppError('Order not found', 404);
@@ -197,13 +215,45 @@ router.patch(
           400
         );
       }
-      if (
-        ['confirmed', 'processing', 'preparing', 'packed', 'shipped', 'out_for_delivery', 'delivered'].includes(
-          order_status
-        ) &&
-        existing.payment_status !== 'paid'
-      ) {
-        throw new AppError('Cannot advance an unpaid order', 400);
+    }
+
+    let nextPaymentStatus = existing.payment_status;
+    if (order_status === 'cancelled' && existing.payment_status === 'paid') {
+      const paidRecord = (existing.payment_records || []).find((r) => r.status === 'paid');
+      nextPaymentStatus = 'refund_pending';
+      if (paidRecord) {
+        await supabase
+          .from('payment_records')
+          .update({
+            status: 'refund_pending',
+            metadata: {
+              ...(paidRecord.metadata || {}),
+              refund_status: 'manual_pending',
+              cancel_reason: note ? String(note).trim() : 'Cancelled by admin',
+            },
+          })
+          .eq('id', paidRecord.id);
+      }
+    }
+
+    if (order_status === 'cancelled') {
+      const latestPr = (existing.payment_records || [])[0];
+      if (!latestPr?.metadata?.stock_released) {
+        for (const item of existing.order_items || []) {
+          await supabase.rpc('record_stock_movement', {
+            p_variant_id: item.variant_id,
+            p_quantity_delta: item.quantity,
+            p_reason: 'order_cancelled',
+            p_reference_type: 'admin_cancel',
+            p_notes: `Admin cancelled order ${existing.order_number}`,
+          });
+        }
+        if (latestPr) {
+          await supabase
+            .from('payment_records')
+            .update({ metadata: { ...(latestPr.metadata || {}), stock_released: true } })
+            .eq('id', latestPr.id);
+        }
       }
     }
 
@@ -212,6 +262,8 @@ router.patch(
         .from('orders')
         .update({
           order_status,
+          payment_status: nextPaymentStatus,
+          ...(order_status === 'confirmed' && !existing.confirmed_at ? { confirmed_at: new Date().toISOString() } : {}),
           ...(admin_notes !== undefined ? { admin_notes } : {}),
         })
         .eq('id', id)
@@ -237,16 +289,32 @@ router.patch(
       entityType: 'orders',
       entityId: id,
       summary: `Order ${existing.order_number}: ${existing.order_status} -> ${order_status}`,
-      beforeData: { order_status: existing.order_status },
-      afterData: { order_status },
+      beforeData: { order_status: existing.order_status, payment_status: existing.payment_status },
+      afterData: { order_status, payment_status: nextPaymentStatus },
     });
 
-    if (order_status === 'shipped' || order_status === 'out_for_delivery') {
+    if (order_status === 'processing' || order_status === 'preparing' || order_status === 'packed') {
+      await createCustomerNotification({
+        customerId: existing.customer_id,
+        orderId: id,
+        title: 'Order Processing',
+        message: `Your order ${existing.order_number} is now being prepared and packed.`,
+        type: 'info',
+      });
+    } else if (order_status === 'shipped') {
       await createCustomerNotification({
         customerId: existing.customer_id,
         orderId: id,
         title: 'Order Shipped',
-        message: `Great news! Your order ${existing.order_number} is on its way.`,
+        message: `Great news! Your order ${existing.order_number} has been shipped.`,
+        type: 'info',
+      });
+    } else if (order_status === 'out_for_delivery') {
+      await createCustomerNotification({
+        customerId: existing.customer_id,
+        orderId: id,
+        title: 'Out for Delivery',
+        message: `Your order ${existing.order_number} is out for delivery today!`,
         type: 'info',
       });
     } else if (order_status === 'delivered') {
@@ -257,229 +325,20 @@ router.patch(
         message: `Your order ${existing.order_number} has been delivered. Enjoy your fresh juices!`,
         type: 'success',
       });
-    }
-
-    res.json({ order: updated });
-  })
-);
-
-router.post(
-  '/:id/approve',
-  asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const supabase = getSupabaseAdmin();
-
-    const existing = assertSupabaseOk(
-      await supabase
-        .from('orders')
-        .select('*, order_items ( id, product_id, variant_id, product_name_snapshot, quantity )')
-        .eq('id', id)
-        .is('deleted_at', null)
-        .maybeSingle(),
-      'Failed to load order'
-    );
-    if (!existing) throw new AppError('Order not found', 404);
-    if (existing.payment_status !== 'paid') {
-      throw new AppError('Cannot approve an unpaid order. Verified Razorpay payment is required.', 400);
-    }
-    if (existing.order_status !== 'awaiting_admin_approval') {
-      throw new AppError(`Order cannot be approved from status '${existing.order_status}'`, 400);
-    }
-
-    // Re-check variant availability & stock
-    const variantIds = Array.from(
-      new Set((existing.order_items || []).map((i) => i.variant_id).filter(Boolean))
-    );
-    if (variantIds.length > 0) {
-      const { data: variants, error: varErr } = await supabase
-        .from('product_variants')
-        .select('id, is_active, stock_quantity')
-        .in('id', variantIds);
-      if (varErr) throw new AppError('Failed to verify stock', 500);
-      const varMap = new Map((variants || []).map((v) => [v.id, v]));
-      for (const item of existing.order_items || []) {
-        const v = varMap.get(item.variant_id);
-        if (!v || !v.is_active || v.stock_quantity < 0) {
-          throw new AppError(`Stock verification failed for ${item.product_name_snapshot}`, 400);
-        }
-      }
-    }
-
-    const approvedAt = new Date().toISOString();
-    const updated = assertSupabaseOk(
-      await supabase
-        .from('orders')
-        .update({
-          order_status: 'confirmed',
-          approved_by: req.admin.id,
-          approved_at: approvedAt,
-        })
-        .eq('id', id)
-        .select()
-        .single(),
-      'Failed to approve order'
-    );
-
-    await supabase.from('order_status_history').insert({
-      order_id: id,
-      previous_status: existing.order_status,
-      new_status: 'confirmed',
-      note: req.body?.note ? String(req.body.note).trim() : 'Approved by admin',
-      changed_by: req.admin.id,
-    });
-
-    await createCustomerNotification({
-      customerId: existing.customer_id,
-      orderId: id,
-      title: 'Order Confirmed',
-      message: `Your order ${existing.order_number} has been approved and confirmed!`,
-      type: 'success',
-    });
-
-    await recordAuditLog({
-      actorUserId: req.admin.id,
-      actorEmail: req.admin.email,
-      action: 'order.approved',
-      entityType: 'orders',
-      entityId: id,
-      summary: `Approved paid order ${existing.order_number}`,
-      afterData: { order_status: 'confirmed', approved_by: req.admin.id, approved_at: approvedAt },
-    });
-
-    res.json({ order: updated });
-  })
-);
-
-router.post(
-  '/:id/reject',
-  asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const reason = String(req.body?.reason || '').trim();
-    if (reason.length < 3) {
-      throw new AppError('A rejection reason (at least 3 characters) is required.', 400);
-    }
-
-    const supabase = getSupabaseAdmin();
-    const existing = assertSupabaseOk(
-      await supabase
-        .from('orders')
-        .select('*, order_items ( id, variant_id, quantity ), payment_records ( * )')
-        .eq('id', id)
-        .is('deleted_at', null)
-        .maybeSingle(),
-      'Failed to load order'
-    );
-    if (!existing) throw new AppError('Order not found', 404);
-    if (existing.order_status !== 'awaiting_admin_approval') {
-      throw new AppError(`Order cannot be rejected from status '${existing.order_status}'`, 400);
-    }
-    if (existing.payment_status !== 'paid') {
-      throw new AppError('Only paid orders awaiting approval can be rejected with refund', 400);
-    }
-
-    const paidRecord = (existing.payment_records || []).find(
-      (r) => r.status === 'paid' && r.gateway_payment_id
-    );
-    if (!paidRecord) {
-      throw new AppError('No verified Razorpay payment record found to refund', 400);
-    }
-
-    // Initiate Razorpay refund via secure backend integration
-    const refundRes = await refundRazorpayPayment(paidRecord.gateway_payment_id, {
-      amountPaise: Math.round(Number(existing.grand_total) * 100),
-      notes: {
-        order_id: existing.id,
-        order_number: existing.order_number,
-        reason,
-      },
-    });
-
-    const isRefundProcessed = refundRes?.status === 'processed';
-    const nextPaymentStatus = isRefundProcessed ? 'refunded' : 'refund_pending';
-    const rejectedAt = new Date().toISOString();
-
-    await supabase
-      .from('payment_records')
-      .update({
-        status: nextPaymentStatus,
-        gateway_refund_id: refundRes?.id || null,
-        metadata: {
-          ...(paidRecord.metadata || {}),
-          refund_status: refundRes?.status || 'pending',
-          rejection_reason: reason,
-        },
-      })
-      .eq('id', paidRecord.id);
-
-    const updated = assertSupabaseOk(
-      await supabase
-        .from('orders')
-        .update({
-          order_status: 'rejected',
-          payment_status: nextPaymentStatus,
-          rejected_by: req.admin.id,
-          rejected_at: rejectedAt,
-          rejection_reason: reason,
-        })
-        .eq('id', id)
-        .select()
-        .single(),
-      'Failed to reject order'
-    );
-
-    // Restore reserved stock
-    for (const item of existing.order_items || []) {
-      await supabase.rpc('record_stock_movement', {
-        p_variant_id: item.variant_id,
-        p_quantity_delta: item.quantity,
-        p_reason: 'order_cancelled',
-        p_reference_type: 'order_rejected',
-        p_notes: `Stock restored for rejected order ${existing.order_number}`,
-      });
-    }
-
-    await supabase.from('order_status_history').insert({
-      order_id: id,
-      previous_status: existing.order_status,
-      new_status: 'rejected',
-      note: `Rejected by admin: ${reason}`,
-      changed_by: req.admin.id,
-    });
-
-    await createCustomerNotification({
-      customerId: existing.customer_id,
-      orderId: id,
-      title: 'Order Rejected',
-      message: `Order ${existing.order_number} was rejected (${reason}). A refund has been initiated.`,
-      type: 'warning',
-    });
-
-    if (isRefundProcessed) {
+    } else if (order_status === 'cancelled') {
       await createCustomerNotification({
         customerId: existing.customer_id,
         orderId: id,
-        title: 'Refund Completed',
-        message: `Refund for order ${existing.order_number} has been processed.`,
-        type: 'success',
+        title: 'Order Cancelled',
+        message:
+          existing.payment_status === 'paid'
+            ? `Order ${existing.order_number} has been cancelled and a refund has been initiated.`
+            : `Order ${existing.order_number} has been cancelled.`,
+        type: 'warning',
       });
     }
 
-    await recordAuditLog({
-      actorUserId: req.admin.id,
-      actorEmail: req.admin.email,
-      action: 'order.rejected_refund_initiated',
-      entityType: 'orders',
-      entityId: id,
-      summary: `Rejected order ${existing.order_number} and initiated Razorpay refund`,
-      afterData: {
-        order_status: 'rejected',
-        payment_status: nextPaymentStatus,
-        rejection_reason: reason,
-        gateway_refund_id: refundRes?.id || null,
-      },
-    });
-
-    res.json({ order: updated, refund: { id: refundRes?.id || null, status: nextPaymentStatus } });
+    res.json({ order: updated });
   })
 );
 

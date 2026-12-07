@@ -60,6 +60,16 @@ export default function CheckoutPage() {
   const [serverCart, setServerCart] = useState(null);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `chk-${Date.now()}-${Math.random()}`
+  );
+
+  // Generate a fresh idempotency key when checkout payload inputs change
+  useEffect(() => {
+    setIdempotencyKey(
+      typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `chk-${Date.now()}-${Math.random()}`
+    );
+  }, [selectedAddressId, appliedCoupon?.code, items.map((i) => `${i.variant_id}:${i.quantity}`).join(',')]);
 
   useEffect(() => {
     if (items.length > 0) {
@@ -219,17 +229,6 @@ export default function CheckoutPage() {
     }
   }
 
-  function loadRazorpayScript() {
-    if (window.Razorpay) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-      script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
-      document.body.appendChild(script);
-    });
-  }
-
   async function handlePlaceOrder() {
     setError('');
     if (!selectedAddressId) {
@@ -238,82 +237,21 @@ export default function CheckoutPage() {
     }
     setPlacing(true);
     try {
-      const sdkLoaded = await loadRazorpayScript();
-      if (!sdkLoaded || !window.Razorpay) {
-        throw new Error('Unable to load Razorpay Checkout. Please check your internet connection.');
-      }
-
       const res = await api.post('/checkout/place-order', {
         address_id: selectedAddressId,
-        items: items.map((i) => ({ variant_id: i.variant_id, quantity: i.quantity })),
+        idempotency_key: idempotencyKey,
+        items: items.map((i) => ({
+          variant_id: i.variant_id,
+          quantity: i.quantity,
+          unit_price: i.unit_price,
+        })),
         coupon_code: appliedCoupon?.code || null,
       });
 
-      const { order, razorpay } = res;
-      if (!razorpay?.order_id || !razorpay?.key_id) {
-        throw new Error('Razorpay payment order could not be initialized.');
-      }
-
-      const rzp = new window.Razorpay({
-        key: razorpay.key_id,
-        amount: razorpay.amount,
-        currency: razorpay.currency || 'INR',
-        name: 'FRESHORA',
-        description: `Order ${order.order_number}`,
-        order_id: razorpay.order_id,
-        prefill: {
-          name: customer?.full_name || '',
-          email: customer?.email || '',
-          contact: customer?.phone || '',
-        },
-        theme: { color: '#254C2B' },
-        handler: async (response) => {
-          try {
-            const verifyRes = await api.post('/checkout/verify-payment', {
-              order_id: order.id,
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            });
-            if (verifyRes.verified) {
-              clearCart();
-              navigate(`/order-confirmation/${order.id}`, { replace: true });
-            }
-          } catch (verifyErr) {
-            setError(verifyErr.message || 'Payment verification failed. Please contact support.');
-            setPlacing(false);
-          }
-        },
-        modal: {
-          ondismiss: async () => {
-            await api
-              .post('/checkout/payment-failed', {
-                order_id: order.id,
-                razorpay_order_id: razorpay.order_id,
-                reason: 'Checkout dismissed by customer',
-              })
-              .catch(() => {});
-            setError('Payment was cancelled. Please complete online payment via Razorpay to place your order.');
-            setPlacing(false);
-          },
-        },
-      });
-
-      rzp.on('payment.failed', async (resp) => {
-        await api
-          .post('/checkout/payment-failed', {
-            order_id: order.id,
-            razorpay_order_id: razorpay.order_id,
-            reason: resp?.error?.description || 'Payment failed',
-          })
-          .catch(() => {});
-        setError(resp?.error?.description || 'Razorpay payment failed. Please try again.');
-        setPlacing(false);
-      });
-
-      rzp.open();
+      clearCart();
+      navigate(`/order-confirmation/${res.order.id}`, { replace: true });
     } catch (err) {
-      setError(err.message || 'Could not initiate payment');
+      setError(err.message || 'Could not place order');
       setPlacing(false);
     }
   }
@@ -680,6 +618,10 @@ export default function CheckoutPage() {
                 <span>₹{estimatedTotal.toFixed(2)}</span>
               </div>
             </div>
+
+            <p className="mt-4 rounded-xl border border-[#E7E6DA] bg-[#FAF8F1] px-3 py-2 text-xs text-[#6C7167]">
+              Online payment is temporarily unavailable. Your order will be placed with Payment Pending status.
+            </p>
 
             <button
               type="button"

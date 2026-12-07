@@ -2,6 +2,9 @@ import { Router } from 'express';
 import { getSupabaseAdmin } from '../config/supabase.js';
 import { requireCustomer } from '../middleware/customerAuth.js';
 import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
+import { recordAuditLog } from '../utils/audit.js';
+import { createCustomerNotification } from '../utils/customerNotifications.js';
+import { computeEstimatedDeliveryWindow } from '../utils/deliveryEstimate.js';
 
 const router = Router();
 router.use(requireCustomer);
@@ -298,7 +301,7 @@ router.get(
       await supabase
         .from('orders')
         .select(
-          '*, order_items ( * ), order_status_history ( id, previous_status, new_status, note, created_at ), payment_records ( id, gateway, amount, currency, status, method, recorded_at, created_at )'
+          '*, order_items ( * ), order_status_history ( id, previous_status, new_status, note, created_at ), payment_records ( id, gateway, gateway_order_id, gateway_payment_id, gateway_refund_id, amount, currency, status, method, recorded_at, created_at )'
         )
         .eq('id', req.params.id)
         .eq('customer_id', req.customer.id)
@@ -307,7 +310,258 @@ router.get(
       'Failed to fetch order'
     );
     if (!order) throw new AppError('Order not found', 404);
+
+    // Sort status history chronologically
+    order.order_status_history = (order.order_status_history || [])
+      .slice()
+      .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+    // Enrich order_items with product image, slug, and current variant/stock state for Repeat Order
+    const productIds = Array.from(new Set((order.order_items || []).map((i) => i.product_id).filter(Boolean)));
+    const variantIds = Array.from(new Set((order.order_items || []).map((i) => i.variant_id).filter(Boolean)));
+
+    const [mediaRes, prodRes, varRes] = await Promise.all([
+      productIds.length > 0
+        ? supabase
+            .from('product_media')
+            .select('product_id, bucket_name, object_path, is_primary, display_order')
+            .in('product_id', productIds)
+            .order('is_primary', { ascending: false })
+            .order('display_order', { ascending: true })
+        : Promise.resolve({ data: [] }),
+      productIds.length > 0
+        ? supabase.from('products').select('id, slug, status').in('id', productIds)
+        : Promise.resolve({ data: [] }),
+      variantIds.length > 0
+        ? supabase
+            .from('product_variants')
+            .select('id, variant_label, sku, selling_price, mrp, stock_quantity, is_active')
+            .in('id', variantIds)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const imageMap = {};
+    for (const m of mediaRes.data || []) {
+      if (!imageMap[m.product_id] && m.object_path) {
+        imageMap[m.product_id] =
+          supabase.storage.from(m.bucket_name || 'product-media').getPublicUrl(m.object_path).data?.publicUrl || null;
+      }
+    }
+    const prodMap = Object.fromEntries((prodRes.data || []).map((p) => [p.id, p]));
+    const varMap = Object.fromEntries((varRes.data || []).map((v) => [v.id, v]));
+
+    order.order_items = (order.order_items || []).map((item) => {
+      const p = prodMap[item.product_id];
+      const v = varMap[item.variant_id];
+      return {
+        ...item,
+        product_image_url: imageMap[item.product_id] || null,
+        product_slug: p?.slug || null,
+        current_product_status: p?.status || null,
+        current_variant: v || null,
+      };
+    });
+
+    if (
+      !order.estimated_delivery_start &&
+      !['cancelled', 'rejected', 'awaiting_payment', 'pending'].includes(order.order_status)
+    ) {
+      const window = await computeEstimatedDeliveryWindow(supabase, {
+        address: order.delivery_address_snapshot,
+        baseDate: order.confirmed_at || order.placed_at || order.created_at,
+      });
+      order.estimated_delivery_start = window.estimated_delivery_start;
+      order.estimated_delivery_end = window.estimated_delivery_end;
+    }
+
     res.json({ order });
+  })
+);
+
+const PRE_SHIPMENT_STATUSES = new Set([
+  'awaiting_payment',
+  'pending',
+  'confirmed',
+  'processing',
+  'preparing',
+  'packed',
+]);
+
+router.post(
+  '/orders/:id/cancel',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const order = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .select('*, order_items ( id, variant_id, quantity ), payment_records ( * )')
+        .eq('id', req.params.id)
+        .eq('customer_id', req.customer.id)
+        .is('deleted_at', null)
+        .maybeSingle(),
+      'Failed to verify order'
+    );
+    if (!order) throw new AppError('Order not found', 404);
+
+    if (!PRE_SHIPMENT_STATUSES.has(order.order_status)) {
+      throw new AppError('This order can no longer be cancelled because it has already been shipped or completed.', 400);
+    }
+
+    const cancelReason = String(req.body?.reason || 'Cancelled by customer').trim().slice(0, 200);
+    let nextPaymentStatus = order.payment_status;
+    let refundId = null;
+
+    if (order.payment_status === 'paid') {
+      const paidRecord = (order.payment_records || []).find((r) => r.status === 'paid');
+      nextPaymentStatus = 'refund_pending';
+      if (paidRecord) {
+        await supabase
+          .from('payment_records')
+          .update({
+            status: 'refund_pending',
+            metadata: { ...(paidRecord.metadata || {}), refund_status: 'manual_pending', cancel_reason: cancelReason },
+          })
+          .eq('id', paidRecord.id);
+      }
+    }
+
+    // Restore reserved stock once if not already released
+    const latestPr = (order.payment_records || [])[0];
+    if (!latestPr?.metadata?.stock_released) {
+      for (const item of order.order_items || []) {
+        await supabase.rpc('record_stock_movement', {
+          p_variant_id: item.variant_id,
+          p_quantity_delta: item.quantity,
+          p_reason: 'order_cancelled',
+          p_reference_type: 'customer_cancel',
+          p_notes: `Customer cancelled order ${order.order_number}`,
+        });
+      }
+      if (latestPr) {
+        await supabase
+          .from('payment_records')
+          .update({ metadata: { ...(latestPr.metadata || {}), stock_released: true } })
+          .eq('id', latestPr.id);
+      }
+    }
+
+    const updated = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .update({
+          order_status: 'cancelled',
+          payment_status: nextPaymentStatus,
+        })
+        .eq('id', order.id)
+        .select()
+        .single(),
+      'Failed to cancel order'
+    );
+
+    await supabase.from('order_status_history').insert({
+      order_id: order.id,
+      previous_status: order.order_status,
+      new_status: 'cancelled',
+      note: cancelReason,
+    });
+
+    await createCustomerNotification({
+      customerId: req.customer.id,
+      orderId: order.id,
+      title: 'Order Cancelled',
+      message:
+        order.payment_status === 'paid'
+          ? `Order ${order.order_number} has been cancelled and your refund has been initiated.`
+          : `Order ${order.order_number} has been cancelled.`,
+      type: 'warning',
+    });
+
+    await recordAuditLog({
+      action: 'order.customer_cancelled',
+      entityType: 'orders',
+      entityId: order.id,
+      summary: `Customer cancelled order ${order.order_number}`,
+      afterData: { order_status: 'cancelled', payment_status: nextPaymentStatus, refund_id: refundId },
+    });
+
+    res.json({ order: updated });
+  })
+);
+
+router.patch(
+  '/orders/:id/address',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const order = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .select('id, order_number, customer_id, order_status, delivery_address_snapshot')
+        .eq('id', req.params.id)
+        .eq('customer_id', req.customer.id)
+        .is('deleted_at', null)
+        .maybeSingle(),
+      'Failed to verify order'
+    );
+    if (!order) throw new AppError('Order not found', 404);
+
+    if (!PRE_SHIPMENT_STATUSES.has(order.order_status)) {
+      throw new AppError('Delivery address cannot be changed after shipment.', 400);
+    }
+
+    const recipient_name = String(req.body?.recipient_name || '').trim();
+    const phone = String(req.body?.phone || '').trim();
+    const address_line1 = String(req.body?.address_line1 || '').trim();
+    const address_line2 = req.body?.address_line2 ? String(req.body.address_line2).trim() : null;
+    const landmark = req.body?.landmark ? String(req.body.landmark).trim() : null;
+    const city = String(req.body?.city || '').trim();
+    const state = String(req.body?.state || '').trim();
+    const postal_code = String(req.body?.postal_code || '').trim();
+
+    if (!recipient_name || !phone || !address_line1 || !city || !state || !/^[0-9]{4,10}$/.test(postal_code)) {
+      throw new AppError('Please provide a complete valid delivery address and PIN code.', 400);
+    }
+
+    const { data: shipCfg } = await supabase.from('shipping_settings').select('is_configured').limit(1).maybeSingle();
+    if (shipCfg?.is_configured) {
+      const { data: activeZones } = await supabase
+        .from('serviceable_zones')
+        .select('postal_code, city')
+        .eq('is_active', true);
+      if (Array.isArray(activeZones) && activeZones.length > 0) {
+        const ok = activeZones.some(
+          (z) =>
+            (z.postal_code && String(z.postal_code).trim() === postal_code) ||
+            (z.city && String(z.city).trim().toLowerCase() === city.toLowerCase())
+        );
+        if (!ok) {
+          throw new AppError('Sorry, delivery is not available at this location.', 400);
+        }
+      }
+    }
+
+    const nextSnapshot = {
+      ...(order.delivery_address_snapshot || {}),
+      recipient_name,
+      phone,
+      address_line1,
+      address_line2,
+      landmark,
+      city,
+      state,
+      postal_code,
+    };
+
+    const updated = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .update({ delivery_address_snapshot: nextSnapshot })
+        .eq('id', order.id)
+        .select()
+        .single(),
+      'Failed to update delivery address'
+    );
+
+    res.json({ order: updated });
   })
 );
 

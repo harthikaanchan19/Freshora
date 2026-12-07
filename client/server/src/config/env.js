@@ -1,7 +1,11 @@
 
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
-dotenv.config();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Read consolidated environment variables from client/.env regardless of cwd
+dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
 const isPlaceholder = (val) =>
   !val ||
@@ -26,11 +30,6 @@ export const env = {
   supabaseUrl: process.env.SUPABASE_URL || 'https://btamtmnjtepbfnvbitvf.supabase.co',
   supabaseSecretKey: process.env.SUPABASE_SECRET_KEY || 'sb_secret_Vut8qKGslHxwJlxGzWjWfQ_jebJCtyT',
   supabasePublishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_ZLkhSNyYDbE3NwoubGF5dw_b5m5YBdu',
-
-  razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
-  razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
-  razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
-  isRazorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
 
   isSupabaseConfigured: missingEnv.length === 0,
   missingEnv,

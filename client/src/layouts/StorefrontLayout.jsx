@@ -448,8 +448,29 @@ export default function StorefrontLayout() {
       )}
 
       {/* Storefront Footer */}
-      <footer className="border-t border-[#254C2B]/20 bg-[#193A22] text-[#FAF8F1]">
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-12">
+      <footer className="relative mt-6 bg-[#193A22] text-[#FAF8F1]">
+        {/* Decorative Organic Botanical Wave Top Edge */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none -mt-10 w-full overflow-hidden leading-none sm:-mt-14 lg:-mt-16"
+        >
+          <svg
+            viewBox="0 0 1440 96"
+            preserveAspectRatio="none"
+            className="block h-10 w-full sm:h-14 lg:h-16"
+          >
+            <path
+              d="M0,48 C220,92 460,8 720,44 C980,80 1220,14 1440,46 L1440,96 L0,96 Z"
+              fill="#6F963C"
+              fillOpacity="0.22"
+            />
+            <path
+              d="M0,62 C260,16 520,90 800,48 C1060,10 1280,72 1440,36 L1440,96 L0,96 Z"
+              fill="#193A22"
+            />
+          </svg>
+        </div>
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 pt-8 pb-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-4">
             <Link to="/" className="inline-flex rounded-xl bg-[#FAF8F1] px-3.5 py-2 shadow-xs">
               <img src="/logo.png" alt="FRESHORA" className="h-8 w-auto object-contain" />

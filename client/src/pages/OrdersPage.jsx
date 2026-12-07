@@ -37,12 +37,13 @@ const PAGE_LIMIT = 10;
 
 const ORDER_FILTER_TABS = [
   { value: '', label: 'All Orders' },
-  { value: 'awaiting_admin_approval', label: 'Awaiting Admin Approval' },
+  { value: 'awaiting_payment', label: 'Awaiting Payment' },
   { value: 'confirmed', label: 'Confirmed' },
   { value: 'processing', label: 'Processing' },
   { value: 'shipped', label: 'Shipped' },
+  { value: 'out_for_delivery', label: 'Out for Delivery' },
   { value: 'delivered', label: 'Delivered' },
-  { value: 'rejected_cancelled', label: 'Rejected / Cancelled' },
+  { value: 'rejected_cancelled', label: 'Cancelled / Rejected' },
 ];
 
 function formatCurrency(val) {
@@ -114,10 +115,6 @@ export default function OrdersPage() {
   // Delete order confirmation state
   const [orderToDelete, setOrderToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
-
-  // Admin Approve / Reject state
-  const [rejectionReason, setRejectionReason] = useState('');
-  const [approvingOrRejecting, setApprovingOrRejecting] = useState(false);
 
   async function load(filters = appliedFilters) {
     setLoading(true);
@@ -199,57 +196,10 @@ export default function OrdersPage() {
       setSelectedOrder(res.order);
       setNextStatus(res.order.order_status);
       setStatusNote('');
-      setRejectionReason('');
     } catch (err) {
       setError(err.message || 'Failed to load order details');
     } finally {
       setLoadingOrder(false);
-    }
-  }
-
-  async function handleApproveOrder() {
-    if (!selectedOrder || approvingOrRejecting) return;
-    setApprovingOrRejecting(true);
-    setError('');
-    setSuccessMsg('');
-    try {
-      await api.post(`/orders/${selectedOrder.id}/approve`, {});
-      const refreshed = await api.get(`/orders/${selectedOrder.id}`);
-      setSelectedOrder(refreshed.order);
-      setNextStatus(refreshed.order.order_status);
-      setSuccessMsg(`Order ${selectedOrder.order_number} approved and confirmed.`);
-      await load(appliedFilters);
-    } catch (err) {
-      setError(err.message || 'Failed to approve order');
-    } finally {
-      setApprovingOrRejecting(false);
-    }
-  }
-
-  async function handleRejectOrder(e) {
-    e.preventDefault();
-    if (!selectedOrder || approvingOrRejecting) return;
-    if (rejectionReason.trim().length < 3) {
-      setError('Please enter a rejection reason (at least 3 characters).');
-      return;
-    }
-    setApprovingOrRejecting(true);
-    setError('');
-    setSuccessMsg('');
-    try {
-      await api.post(`/orders/${selectedOrder.id}/reject`, {
-        reason: rejectionReason.trim(),
-      });
-      const refreshed = await api.get(`/orders/${selectedOrder.id}`);
-      setSelectedOrder(refreshed.order);
-      setNextStatus(refreshed.order.order_status);
-      setRejectionReason('');
-      setSuccessMsg(`Order ${selectedOrder.order_number} rejected and Razorpay refund initiated.`);
-      await load(appliedFilters);
-    } catch (err) {
-      setError(err.message || 'Failed to reject order');
-    } finally {
-      setApprovingOrRejecting(false);
     }
   }
 
@@ -1009,7 +959,7 @@ export default function OrdersPage() {
                     <span>{formatCurrency(selectedOrder.grand_total)}</span>
                   </div>
                   <div className="flex items-center justify-between pt-1.5">
-                    <span className="text-muted-text">Razorpay Payment ID</span>
+                    <span className="text-muted-text">Payment ID</span>
                     <span className="font-mono font-medium text-charcoal">
                       {selectedOrder.payment_records?.[0]?.gateway_payment_id || '—'}
                     </span>
@@ -1017,7 +967,7 @@ export default function OrdersPage() {
                   <div className="flex items-center justify-between">
                     <span className="text-muted-text">Payment Method</span>
                     <span className="font-medium text-charcoal">
-                      {selectedOrder.payment_records?.[0]?.method || 'Razorpay Online'}
+                      {selectedOrder.payment_records?.[0]?.method || 'Online Payment (Pending)'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -1027,53 +977,6 @@ export default function OrdersPage() {
                 </div>
               </div>
             </div>
-
-            {/* Admin Approve / Reject Panel for Paid Orders Awaiting Approval */}
-            {selectedOrder.order_status === 'awaiting_admin_approval' &&
-              selectedOrder.payment_status === 'paid' && (
-                <div className="space-y-3 rounded-xl border border-leaf-green/40 bg-pale-sage/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-heading-ink">
-                        Admin Order Approval Required
-                      </h3>
-                      <p className="text-[11px] text-muted-text">
-                        Payment verified via Razorpay. Approve to confirm or reject to initiate an automatic Razorpay refund.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      loading={approvingOrRejecting}
-                      onClick={handleApproveOrder}
-                    >
-                      Approve Order
-                    </Button>
-                  </div>
-
-                  <form onSubmit={handleRejectOrder} className="flex flex-col gap-2 border-t border-soft-border pt-3 sm:flex-row sm:items-end">
-                    <div className="flex-1">
-                      <label className="mb-1 block text-xs font-semibold text-charcoal">
-                        Rejection Reason (required to reject & refund)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g., Out of stock for selected batch or unserviceable area"
-                        value={rejectionReason}
-                        onChange={(e) => setRejectionReason(e.target.value)}
-                        className="h-9 w-full rounded-lg border border-soft-border bg-soft-white px-3 text-xs text-charcoal focus:border-red-500 focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={approvingOrRejecting}
-                      className="inline-flex h-9 items-center justify-center rounded-lg bg-red-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-60"
-                    >
-                      {approvingOrRejecting ? 'Processing...' : 'Reject Order'}
-                    </button>
-                  </form>
-                </div>
-              )}
 
             {/* Order Status Transition Form (Payment Status is strictly read-only) */}
             <form

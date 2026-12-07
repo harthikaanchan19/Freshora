@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -42,6 +42,31 @@ export default function HomePage() {
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterMsg, setNewsletterMsg] = useState('');
   const [newsletterErr, setNewsletterErr] = useState('');
+  const [trustVisible, setTrustVisible] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
+  const trustStripRef = useRef(null);
+
+  useEffect(() => {
+    if (trustVisible) return;
+    const el = trustStripRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setTrustVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setTrustVisible(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.12 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [trustVisible]);
 
   useEffect(() => {
     api
@@ -73,7 +98,13 @@ export default function HomePage() {
       <HeroSection />
 
       {/* Trust / Promise Strip */}
-      <section className="relative mx-auto max-w-7xl px-4 sm:px-6">
+      <section
+        id="trust-strip"
+        ref={trustStripRef}
+        className={`relative mx-auto max-w-7xl px-4 transition-all duration-700 ease-out sm:px-6 ${
+          trustVisible ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0'
+        }`}
+      >
         <FloatingFruit
           fruit="leaves"
           animation="sway"

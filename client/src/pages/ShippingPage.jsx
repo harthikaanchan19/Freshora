@@ -19,11 +19,19 @@ export default function ShippingPage() {
     is_store_pickup_enabled: false,
     default_delivery_charge: '',
     free_delivery_threshold: '',
+    estimated_delivery_min_days: '',
+    estimated_delivery_max_days: '',
     delivery_notes: '',
     is_configured: false,
   });
   const [zones, setZones] = useState([]);
-  const [zoneForm, setZoneForm] = useState({ area_name: '', postal_code: '', delivery_charge_override: '', is_active: false });
+  const [zoneForm, setZoneForm] = useState({
+    area_name: '',
+    postal_code: '',
+    delivery_charge_override: '',
+    estimated_delivery_days_override: '',
+    is_active: false,
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -38,6 +46,8 @@ export default function ShippingPage() {
           ...res.shipping,
           default_delivery_charge: res.shipping.default_delivery_charge ?? '',
           free_delivery_threshold: res.shipping.free_delivery_threshold ?? '',
+          estimated_delivery_min_days: res.shipping.estimated_delivery_min_days ?? '',
+          estimated_delivery_max_days: res.shipping.estimated_delivery_max_days ?? '',
           delivery_notes: res.shipping.delivery_notes ?? '',
         });
       }
@@ -74,7 +84,13 @@ export default function ShippingPage() {
     setError('');
     try {
       await api.post('/settings/shipping/zones', zoneForm);
-      setZoneForm({ area_name: '', postal_code: '', delivery_charge_override: '', is_active: false });
+      setZoneForm({
+        area_name: '',
+        postal_code: '',
+        delivery_charge_override: '',
+        estimated_delivery_days_override: '',
+        is_active: false,
+      });
       await load();
     } catch (err) {
       setError(err.message);
@@ -153,6 +169,24 @@ export default function ShippingPage() {
               value={shipping.free_delivery_threshold}
               onChange={(e) => setShipping({ ...shipping, free_delivery_threshold: e.target.value })}
             />
+            <Input
+              label="Estimated Delivery Min Days"
+              type="number"
+              step="1"
+              min="0"
+              placeholder="e.g., 1"
+              value={shipping.estimated_delivery_min_days}
+              onChange={(e) => setShipping({ ...shipping, estimated_delivery_min_days: e.target.value })}
+            />
+            <Input
+              label="Estimated Delivery Max Days"
+              type="number"
+              step="1"
+              min="0"
+              placeholder="e.g., 2"
+              value={shipping.estimated_delivery_max_days}
+              onChange={(e) => setShipping({ ...shipping, estimated_delivery_max_days: e.target.value })}
+            />
           </div>
 
           <Textarea
@@ -171,7 +205,7 @@ export default function ShippingPage() {
 
       <Card className="space-y-4">
         <h2 className="text-lg font-semibold text-heading-ink">Serviceable Zones (Udupi)</h2>
-        <form onSubmit={handleAddZone} className="grid gap-3 sm:grid-cols-4 sm:items-end">
+        <form onSubmit={handleAddZone} className="grid gap-3 sm:grid-cols-5 sm:items-end">
           <Input
             label="Area Name"
             required
@@ -193,6 +227,15 @@ export default function ShippingPage() {
             min="0"
             value={zoneForm.delivery_charge_override}
             onChange={(e) => setZoneForm({ ...zoneForm, delivery_charge_override: e.target.value })}
+          />
+          <Input
+            label="Delivery Days (Optional)"
+            type="number"
+            step="1"
+            min="0"
+            placeholder="e.g., 1"
+            value={zoneForm.estimated_delivery_days_override}
+            onChange={(e) => setZoneForm({ ...zoneForm, estimated_delivery_days_override: e.target.value })}
           />
           <Button type="submit">
             <Plus className="h-4 w-4" />

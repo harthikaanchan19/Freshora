@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
 import { api } from '../lib/api';
 
 const CartContext = createContext(null);
@@ -14,6 +15,7 @@ export function CartProvider({ children }) {
     }
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [cartNotice, setCartNotice] = useState('');
 
   useEffect(() => {
     try {
@@ -23,17 +25,85 @@ export function CartProvider({ children }) {
     }
   }, [items]);
 
-  function addItem(product, variant, quantity = 1) {
-    if (!product || !variant) return;
-    const qtyToAdd = Math.max(1, Number(quantity) || 1);
+  function notifyCartError(msg) {
+    setCartNotice(msg);
+    setTimeout(() => setCartNotice(''), 3200);
+  }
+
+  function addItem(productOrPayload, variantArg, quantityArg = 1) {
+    // Support both (product, variant, qty) and single-object payload
+    const isLegacySingle =
+      productOrPayload && !variantArg && productOrPayload.variant_id;
+
+    const product = isLegacySingle
+      ? {
+          id: productOrPayload.product_id,
+          slug: productOrPayload.slug,
+          name: productOrPayload.product_name,
+          status: productOrPayload.status || 'active',
+          product_media: productOrPayload.image_url
+            ? [{ public_url: productOrPayload.image_url, is_primary: true }]
+            : [],
+        }
+      : productOrPayload;
+
+    const variant = isLegacySingle
+      ? {
+          id: productOrPayload.variant_id,
+          variant_label: productOrPayload.variant_label,
+          sku: productOrPayload.sku,
+          selling_price: productOrPayload.unit_price,
+          mrp: productOrPayload.unit_mrp ?? null,
+          stock_quantity: productOrPayload.stock_quantity,
+          is_active: true,
+        }
+      : variantArg;
+
+    const rawQty = isLegacySingle
+      ? productOrPayload.quantity || 1
+      : quantityArg;
+
+    if (!product || !variant) return { ok: false, message: 'This product is currently unavailable.' };
+    if (product.status && product.status !== 'active') {
+      notifyCartError('This product is currently unavailable.');
+      return { ok: false, message: 'This product is currently unavailable.' };
+    }
+    if (variant.is_active === false) {
+      notifyCartError('This product is currently unavailable.');
+      return { ok: false, message: 'This product is currently unavailable.' };
+    }
+
+    const maxStock = Math.max(0, Math.floor(Number(variant.stock_quantity) || 0));
+    if (maxStock <= 0) {
+      notifyCartError('This product is currently unavailable.');
+      return { ok: false, message: 'This product is currently unavailable.' };
+    }
+
+    const qtyToAdd = Math.max(1, Math.floor(Number(rawQty) || 1));
     const thumb = product.product_media?.find((m) => m.is_primary) || product.product_media?.[0];
 
     setItems((prev) => {
       const existing = prev.find((i) => i.variant_id === variant.id);
-      const maxStock = Number(variant.stock_quantity || 0);
       if (existing) {
-        const nextQty = Math.min(maxStock || existing.quantity + qtyToAdd, existing.quantity + qtyToAdd);
-        return prev.map((i) => (i.variant_id === variant.id ? { ...i, quantity: nextQty } : i));
+        const desired = existing.quantity + qtyToAdd;
+        if (desired > maxStock) {
+          notifyCartError(`Only ${maxStock} units are available.`);
+        }
+        const nextQty = Math.min(maxStock, desired);
+        return prev.map((i) =>
+          i.variant_id === variant.id
+            ? {
+                ...i,
+                quantity: nextQty,
+                unit_price: Number(variant.selling_price),
+                stock_quantity: maxStock,
+              }
+            : i
+        );
+      }
+
+      if (qtyToAdd > maxStock) {
+        notifyCartError(`Only ${maxStock} units are available.`);
       }
       return [
         ...prev,
@@ -45,14 +115,15 @@ export function CartProvider({ children }) {
           variant_label: variant.variant_label,
           sku: variant.sku,
           unit_price: Number(variant.selling_price),
-          unit_mrp: variant.mrp !== null ? Number(variant.mrp) : null,
+          unit_mrp: variant.mrp !== null && variant.mrp !== undefined ? Number(variant.mrp) : null,
           stock_quantity: maxStock,
-          image_url: thumb?.public_url || null,
-          quantity: Math.min(maxStock || qtyToAdd, qtyToAdd),
+          image_url: thumb?.public_url || product.image_url || null,
+          quantity: Math.min(maxStock, qtyToAdd),
         },
       ];
     });
     setDrawerOpen(true);
+    return { ok: true };
   }
 
   function updateQuantity(variantId, nextQuantity) {
@@ -62,11 +133,15 @@ export function CartProvider({ children }) {
       return;
     }
     setItems((prev) =>
-      prev.map((i) =>
-        i.variant_id === variantId
-          ? { ...i, quantity: i.stock_quantity ? Math.min(i.stock_quantity, qty) : qty }
-          : i
-      )
+      prev.map((i) => {
+        if (i.variant_id !== variantId) return i;
+        const maxStock = Math.max(0, Math.floor(Number(i.stock_quantity) || 0));
+        if (maxStock <= 0) return i;
+        if (qty > maxStock) {
+          notifyCartError(`Only ${maxStock} units are available.`);
+        }
+        return { ...i, quantity: Math.min(maxStock, qty) };
+      })
     );
   }
 
@@ -79,9 +154,15 @@ export function CartProvider({ children }) {
   }
 
   async function validateWithServer() {
-    if (items.length === 0) return { items: [], subtotal: 0, issues: [] };
+    if (items.length === 0) {
+      return { items: [], subtotal: 0, issues: ['Your cart is empty. Add products before checkout.'] };
+    }
     return api.post('/checkout/validate-cart', {
-      items: items.map((i) => ({ variant_id: i.variant_id, quantity: i.quantity })),
+      items: items.map((i) => ({
+        variant_id: i.variant_id,
+        quantity: i.quantity,
+        unit_price: i.unit_price,
+      })),
     });
   }
 
@@ -104,6 +185,15 @@ export function CartProvider({ children }) {
       }}
     >
       {children}
+      {cartNotice && (
+        <div
+          role="alert"
+          className="fixed bottom-5 left-5 z-50 flex items-center gap-2 rounded-full border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-800 shadow-lg"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{cartNotice}</span>
+        </div>
+      )}
     </CartContext.Provider>
   );
 }

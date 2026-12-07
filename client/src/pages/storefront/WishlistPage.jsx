@@ -40,20 +40,7 @@ export default function WishlistPage() {
 
   function handleAddToCart(product, variant) {
     if (!variant || variant.stock_quantity <= 0) return;
-    const media = product.product_media || [];
-    const primary = media.find((m) => m.is_primary) || media[0];
-    addItem({
-      product_id: product.id,
-      variant_id: variant.id,
-      product_name: product.name,
-      slug: product.slug,
-      variant_label: variant.variant_label,
-      unit_price: Number(variant.selling_price),
-      image_url: primary?.public_url || product.image_url || null,
-      quantity: 1,
-      stock_quantity: variant.stock_quantity,
-    });
-    setDrawerOpen(true);
+    addItem(product, variant, 1);
   }
 
   return (
