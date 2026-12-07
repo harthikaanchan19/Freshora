@@ -26,6 +26,7 @@ import customerRoutes from './routes/customer.js';
 import checkoutRoutes, { razorpayWebhookHandler } from './routes/checkout.js';
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(helmet());
 app.use(
@@ -82,9 +83,13 @@ app.use('/api/checkout', checkoutRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-app.listen(env.port, () => {
-  console.log(`FRESHORA Admin API listening on http://localhost:${env.port}`);
-  if (!env.isSupabaseConfigured) {
-    console.warn(`Warning: Supabase env vars missing (${env.missingEnv.join(', ')}). Check server/.env`);
-  }
-});
+if (!process.env.VERCEL) {
+  app.listen(env.port, () => {
+    console.log(`FRESHORA Admin API listening on http://localhost:${env.port}`);
+    if (!env.isSupabaseConfigured) {
+      console.warn(`Warning: Supabase env vars missing (${env.missingEnv.join(', ')}). Check server/.env`);
+    }
+  });
+}
+
+export default app;
