@@ -40,6 +40,36 @@ function formatStoreProduct(supabase, product) {
   };
 }
 
+async function attachReviewSummaries(supabase, productsList = []) {
+  if (!Array.isArray(productsList) || productsList.length === 0) return productsList;
+  const ids = Array.from(new Set(productsList.map((p) => p.id).filter(Boolean)));
+  if (ids.length === 0) return productsList;
+
+  const { data: revRows, error } = await supabase
+    .from('product_reviews')
+    .select('product_id, rating')
+    .in('product_id', ids)
+    .eq('moderation_status', 'approved');
+
+  if (error || !Array.isArray(revRows)) return productsList;
+
+  const stats = {};
+  for (const r of revRows) {
+    if (!stats[r.product_id]) stats[r.product_id] = { sum: 0, count: 0 };
+    stats[r.product_id].sum += Number(r.rating || 0);
+    stats[r.product_id].count += 1;
+  }
+
+  return productsList.map((p) => {
+    const s = stats[p.id];
+    return {
+      ...p,
+      review_count: s ? s.count : 0,
+      average_rating: s && s.count > 0 ? Number((s.sum / s.count).toFixed(1)) : null,
+    };
+  });
+}
+
 function sanitizeSearchTerm(raw) {
   return String(raw)
     .trim()
@@ -107,7 +137,10 @@ router.get(
         : null,
     }));
 
-    const activeProducts = (productsRes.data || []).map((p) => formatStoreProduct(supabase, p));
+    const activeProducts = await attachReviewSummaries(
+      supabase,
+      (productsRes.data || []).map((p) => formatStoreProduct(supabase, p))
+    );
     const bestsellers = activeProducts.filter((p) => p.is_bestseller).slice(0, 8);
     const featured = activeProducts.filter((p) => p.is_featured).slice(0, 8);
 
@@ -292,7 +325,10 @@ router.get(
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(48, Math.max(1, Number(limit) || 12));
     const total = products.length;
-    const paginated = products.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+    const paginated = await attachReviewSummaries(
+      supabase,
+      products.slice((pageNum - 1) * limitNum, pageNum * limitNum)
+    );
 
     res.json({ products: paginated, total, page: pageNum, limit: limitNum });
   })

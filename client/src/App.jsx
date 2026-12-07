@@ -21,6 +21,7 @@ import PromotionsPage from './pages/PromotionsPage';
 import CouponsPage from './pages/CouponsPage';
 import TaxesPage from './pages/TaxesPage';
 import OrdersPage from './pages/OrdersPage';
+import ShipmentTrackingPage from './pages/ShipmentTrackingPage';
 import PaymentsPage from './pages/PaymentsPage';
 import CustomersPage from './pages/CustomersPage';
 import ContentPage from './pages/ContentPage';
@@ -37,6 +38,7 @@ import WishlistPage from './pages/storefront/WishlistPage';
 import CartPage from './pages/storefront/CartPage';
 import CheckoutPage from './pages/storefront/CheckoutPage';
 import CustomerOrderDetailPage from './pages/storefront/CustomerOrderDetailPage';
+import OrderConfirmationPage from './pages/storefront/OrderConfirmationPage';
 import CustomerAccountPage from './pages/storefront/CustomerAccountPage';
 import {
   CustomerLoginPage,
@@ -138,7 +140,7 @@ export default function App() {
                       path="order-confirmation/:id"
                       element={
                         <ProtectedCustomerRoute>
-                          <CustomerOrderDetailPage isConfirmation />
+                          <OrderConfirmationPage />
                         </ProtectedCustomerRoute>
                       }
                     />
@@ -173,6 +175,8 @@ export default function App() {
                     <Route path="taxes" element={<TaxesPage />} />
                     <Route path="orders" element={<OrdersPage />} />
                     <Route path="orders/:id" element={<OrdersPage />} />
+                    <Route path="shipments" element={<ShipmentTrackingPage />} />
+                    <Route path="shipments/:orderId" element={<ShipmentTrackingPage />} />
                     <Route path="payments" element={<PaymentsPage />} />
                     <Route path="customers" element={<CustomersPage />} />
                     <Route path="content" element={<ContentPage />} />

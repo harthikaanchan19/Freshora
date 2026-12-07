@@ -1,4 +1,4 @@
-import { Heart, Package } from 'lucide-react';
+import { Heart, Package, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useWishlist } from '../../context/WishlistContext';
 
@@ -71,6 +71,13 @@ export default function ProductCard({ product }) {
               {defaultVariant.variant_label}
               {variants.length > 1 ? ` • +${variants.length - 1} sizes` : ''}
             </p>
+          )}
+          {Number(product.review_count) > 0 && product.average_rating !== null && (
+            <div className="flex items-center gap-1 pt-0.5 text-[11px]">
+              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+              <span className="font-semibold text-[#292D27]">{product.average_rating}</span>
+              <span className="text-[#6C7167]">({product.review_count})</span>
+            </div>
           )}
         </div>
 

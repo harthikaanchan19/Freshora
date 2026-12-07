@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Tag, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
+import DeleteAllButton from '../components/DeleteAllButton';
 import {
   Button,
   Card,
@@ -34,6 +35,7 @@ export default function PromotionsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
 
   async function load() {
     setLoading(true);
@@ -83,13 +85,25 @@ export default function PromotionsPage() {
         title="Pricing & Promotions"
         subtitle="Configure scheduled promotional discounts on products or variants."
         actions={
-          <Button onClick={() => setModalOpen(true)}>
-            <Plus className="h-4 w-4" />
-            New Promotion
-          </Button>
+          <>
+            <Button onClick={() => setModalOpen(true)}>
+              <Plus className="h-4 w-4" />
+              New Promotion
+            </Button>
+            <DeleteAllButton
+              sectionName="Pricing & Promotions"
+              endpoint="/promotions"
+              onSuccess={async (count) => {
+                setSuccessMsg(`Deleted ${count} promotion record(s).`);
+                await load();
+              }}
+              onError={setError}
+            />
+          </>
         }
       />
       {error && <InlineAlert type="error" message={error} />}
+      {successMsg && <InlineAlert type="success" message={successMsg} />}
 
       {loading ? (
         <LoadingSpinner />

@@ -13,6 +13,7 @@ import {
   StatusBadge,
 } from '../components/UI';
 import InvoiceModal from '../components/InvoiceModal';
+import DeleteAllButton from '../components/DeleteAllButton';
 
 function formatMoney(v) {
   return `₹${Number(v || 0).toFixed(2)}`;
@@ -109,10 +110,21 @@ export default function PaymentsPage() {
         title="Payments, Refunds & Webhooks"
         subtitle="Inspect Razorpay transactions, initiate verified refunds, and monitor webhook processing."
         actions={
-          <Button variant="secondary" onClick={loadData}>
-            <RefreshCw className="h-4 w-4" />
-            Refresh
-          </Button>
+          <>
+            <Button variant="secondary" onClick={loadData}>
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </Button>
+            <DeleteAllButton
+              sectionName="Payments & Refunds"
+              endpoint="/payments"
+              onSuccess={async (count) => {
+                setRefundMsg(`Deleted ${count} payment, refund, and webhook record(s).`);
+                await loadData();
+              }}
+              onError={setError}
+            />
+          </>
         }
       />
 

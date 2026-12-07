@@ -13,7 +13,9 @@ import {
   Pencil,
   Phone,
   Plus,
+  Star,
   Trash2,
+  Truck,
   User,
   X,
 } from 'lucide-react';
@@ -57,6 +59,7 @@ export default function CustomerAccountPage() {
   const [orders, setOrders] = useState([]);
   const [addresses, setAddresses] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
+  const [ordersError, setOrdersError] = useState('');
 
   // Profile form state
   const [fullName, setFullName] = useState('');
@@ -71,6 +74,15 @@ export default function CustomerAccountPage() {
   const [savingAddr, setSavingAddr] = useState(false);
   const [addrError, setAddrError] = useState('');
 
+  // Order item rating & review state
+  const [activeReviewKey, setActiveReviewKey] = useState(''); // `${orderId}:${itemId}`
+  const [reviewRating, setReviewRating] = useState(0);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [reviewText, setReviewText] = useState('');
+  const [editingReviewId, setEditingReviewId] = useState(null);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState({ type: '', text: '' });
+
   // Change Password state
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -80,6 +92,7 @@ export default function CustomerAccountPage() {
 
   async function loadAccountData() {
     setLoadingData(true);
+    setOrdersError('');
     try {
       const [ordRes, addrRes] = await Promise.all([
         api.get('/customer/orders'),
@@ -87,20 +100,24 @@ export default function CustomerAccountPage() {
       ]);
       setOrders(ordRes.orders || []);
       setAddresses(addrRes.addresses || []);
-    } catch {
-      // Keep existing state on transient error
+    } catch (err) {
+      setOrdersError(err.message || 'Failed to load your orders. Please refresh.');
     } finally {
       setLoadingData(false);
     }
   }
 
   useEffect(() => {
-    if (customer) {
+    if (customer?.id) {
       setFullName(customer.full_name || '');
       setPhone(customer.phone || '');
       loadAccountData();
+    } else {
+      setOrders([]);
+      setAddresses([]);
+      setLoadingData(false);
     }
-  }, [customer]);
+  }, [customer?.id]);
 
   async function handleProfileSave(e) {
     e.preventDefault();
@@ -391,6 +408,24 @@ export default function CustomerAccountPage() {
                   </p>
                 </div>
 
+                {ordersError && (
+                  <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+                    {ordersError}
+                  </div>
+                )}
+
+                {reviewNotice.text && (
+                  <div
+                    className={`mb-4 rounded-xl border px-4 py-2.5 text-xs font-medium ${
+                      reviewNotice.type === 'error'
+                        ? 'border-red-200 bg-red-50 text-red-700'
+                        : 'border-[#6F963C]/40 bg-[#EEF2E5] text-[#193A22]'
+                    }`}
+                  >
+                    {reviewNotice.text}
+                  </div>
+                )}
+
                 {loadingData ? (
                   <p className="py-8 text-center text-sm text-[#6C7167]">Loading orders...</p>
                 ) : orders.length === 0 ? (
@@ -403,54 +438,298 @@ export default function CustomerAccountPage() {
                 ) : (
                   <div className="space-y-3">
                     {orders.map((o) => {
-                      const itemCount = (o.order_items || []).reduce(
+                      const itemsList = o.order_items || [];
+                      const firstItem = itemsList[0] || null;
+                      const extraCount = Math.max(0, itemsList.length - 1);
+                      const itemCount = itemsList.reduce(
                         (sum, item) => sum + Number(item.quantity || 0),
                         0
                       );
+                      const isDelivered =
+                        Boolean(o.is_delivered) ||
+                        o.order_status === 'delivered' ||
+                        o.shipment?.current_status === 'Delivered';
+
                       return (
                         <div
                           key={o.id}
-                          className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E7E6DA] bg-[#FAF8F1]/50 p-4 text-sm transition-colors hover:bg-[#EEF2E5]/35"
+                          className="rounded-xl border border-[#E7E6DA] bg-[#FAF8F1]/50 p-4 text-sm transition-colors hover:bg-[#EEF2E5]/35"
                         >
-                          <div>
-                            <Link
-                              to={`/account/orders/${o.id}`}
-                              className="font-mono font-semibold text-[#254C2B] hover:underline"
-                            >
-                              {o.order_number}
-                            </Link>
-                            <p className="mt-0.5 text-xs text-[#6C7167]">
-                              {new Date(o.placed_at).toLocaleDateString('en-IN', {
-                                day: '2-digit',
-                                month: 'short',
-                                year: 'numeric',
-                              })}{' '}
-                              • {itemCount} item(s)
-                            </p>
+                          <div className="flex flex-wrap items-center justify-between gap-4">
+                            <div className="flex min-w-0 items-center gap-3.5">
+                              <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E7E6DA] bg-[#EEF2E5]/60 p-1">
+                                {firstItem?.product_image_url ? (
+                                  <img
+                                    src={firstItem.product_image_url}
+                                    alt={firstItem.product_name_snapshot || 'FRESHORA product'}
+                                    loading="lazy"
+                                    className="h-full w-full object-contain"
+                                  />
+                                ) : (
+                                  <Package className="h-5 w-5 text-[#254C2B]/60" />
+                                )}
+                                {extraCount > 0 && (
+                                  <span
+                                    title={`${extraCount} more product${extraCount > 1 ? 's' : ''}`}
+                                    className="absolute right-0.5 bottom-0.5 rounded-md bg-[#254C2B] px-1.5 py-0.5 text-[10px] leading-none font-bold text-white"
+                                  >
+                                    +{extraCount}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="min-w-0">
+                                <Link
+                                  to={`/account/orders/${o.id}`}
+                                  className="font-mono font-semibold text-[#254C2B] hover:underline"
+                                >
+                                  {o.order_number}
+                                </Link>
+                                {firstItem?.product_name_snapshot && (
+                                  <p className="mt-0.5 truncate text-xs font-medium text-[#193A22]">
+                                    {firstItem.product_name_snapshot}
+                                    {extraCount > 0 ? ` + ${extraCount} more` : ''}
+                                  </p>
+                                )}
+                                <p className="mt-0.5 text-xs text-[#6C7167]">
+                                  {new Date(o.placed_at).toLocaleDateString('en-IN', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    year: 'numeric',
+                                  })}{' '}
+                                  • Qty: {itemCount}
+                                </p>
+                                {(o.shipment?.courier_name || o.shipment?.tracking_number) && (
+                                  <p className="mt-1 text-xs text-[#254C2B]">
+                                    {o.shipment.courier_name || 'Courier'}
+                                    {o.shipment.tracking_number ? ` • Tracking: ${o.shipment.tracking_number}` : ''}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${
+                                  ['cancelled', 'rejected'].includes(o.order_status) ||
+                                  ['Delivery Failed', 'Returned'].includes(o.shipment?.current_status)
+                                    ? 'bg-red-50 text-red-700'
+                                    : ['awaiting_payment', 'pending'].includes(o.order_status)
+                                      ? 'bg-amber-50 text-amber-800'
+                                      : 'bg-[#EEF2E5] text-[#193A22]'
+                                }`}
+                              >
+                                {o.shipment?.current_status || o.order_status.replace(/_/g, ' ')}
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize ${
+                                  o.payment_status === 'paid'
+                                    ? 'bg-emerald-50 text-emerald-800'
+                                    : o.payment_status === 'failed' || o.payment_status === 'cancelled'
+                                      ? 'bg-red-50 text-red-700'
+                                      : 'bg-amber-50 text-amber-800'
+                                }`}
+                              >
+                                {String(o.payment_status || 'pending').replace(/_/g, ' ')}
+                              </span>
+                              <span className="font-semibold tabular-nums text-[#292D27]">
+                                ₹{Number(o.grand_total).toFixed(2)}
+                              </span>
+                              {!['cancelled', 'rejected'].includes(o.order_status) && (
+                                <Link
+                                  to={`/account/orders/${o.id}`}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-[#254C2B]/25 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#254C2B] transition-colors hover:bg-[#EEF2E5]"
+                                >
+                                  <Truck className="h-3.5 w-3.5" />
+                                  Track Order
+                                </Link>
+                              )}
+                            </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span
-                              className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${
-                                ['cancelled', 'rejected'].includes(o.order_status)
-                                  ? 'bg-red-50 text-red-700'
-                                  : ['awaiting_payment', 'pending'].includes(o.order_status)
-                                    ? 'bg-amber-50 text-amber-800'
-                                    : 'bg-[#EEF2E5] text-[#193A22]'
-                              }`}
-                            >
-                              {o.order_status.replace(/_/g, ' ')}
-                            </span>
-                            <span className="font-semibold tabular-nums text-[#292D27]">
-                              ₹{Number(o.grand_total).toFixed(2)}
-                            </span>
-                            <Link
-                              to={`/account/orders/${o.id}`}
-                              className="rounded-full border border-[#254C2B]/25 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#254C2B] transition-colors hover:bg-[#254C2B] hover:text-white"
-                            >
-                              Track
-                            </Link>
-                          </div>
+                          {/* 5-Star Product Rating Section (Delivered Orders Only) */}
+                          {isDelivered && itemsList.length > 0 && (
+                            <div className="mt-3.5 space-y-2.5 border-t border-[#E7E6DA] pt-3">
+                              {itemsList.map((item) => {
+                                const itemKey = `${o.id}:${item.id}`;
+                                const isEditingThis = activeReviewKey === itemKey;
+                                const savedReview = item.review;
+
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="rounded-xl border border-[#E7E6DA]/80 bg-white px-3.5 py-2.5 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <p className="truncate font-semibold text-[#193A22]">
+                                          {item.product_name_snapshot}
+                                        </p>
+                                        <p className="text-[11px] text-[#6C7167]">
+                                          {savedReview ? 'You rated this product' : 'Rate Product'}
+                                        </p>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-2.5">
+                                        <div className="flex items-center gap-0.5" role="group" aria-label={`Rate ${item.product_name_snapshot}`}>
+                                          {[1, 2, 3, 4, 5].map((starVal) => {
+                                            const activeVal = isEditingThis
+                                              ? hoverRating || reviewRating
+                                              : savedReview?.rating || 0;
+                                            const filled = starVal <= activeVal;
+                                            return (
+                                              <button
+                                                key={starVal}
+                                                type="button"
+                                                title={`${starVal} star${starVal > 1 ? 's' : ''}`}
+                                                onMouseEnter={() => {
+                                                  if (isEditingThis) setHoverRating(starVal);
+                                                }}
+                                                onMouseLeave={() => {
+                                                  if (isEditingThis) setHoverRating(0);
+                                                }}
+                                                onClick={() => {
+                                                  setReviewNotice({ type: '', text: '' });
+                                                  setActiveReviewKey(itemKey);
+                                                  setReviewRating(starVal);
+                                                  setHoverRating(0);
+                                                  setReviewText(savedReview?.comment || '');
+                                                  setEditingReviewId(savedReview?.id || null);
+                                                }}
+                                                className="p-0.5 transition-transform hover:scale-110"
+                                              >
+                                                <Star
+                                                  className={`h-4 w-4 ${
+                                                    filled
+                                                      ? 'fill-amber-400 text-amber-400'
+                                                      : 'text-[#C5C7C0]'
+                                                  }`}
+                                                />
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setReviewNotice({ type: '', text: '' });
+                                            if (isEditingThis) {
+                                              setActiveReviewKey('');
+                                              setEditingReviewId(null);
+                                            } else {
+                                              setActiveReviewKey(itemKey);
+                                              setReviewRating(savedReview?.rating || 5);
+                                              setHoverRating(0);
+                                              setReviewText(savedReview?.comment || '');
+                                              setEditingReviewId(savedReview?.id || null);
+                                            }
+                                          }}
+                                          className="rounded-full border border-[#254C2B]/25 bg-transparent px-3 py-1 text-[11px] font-semibold text-[#254C2B] transition-colors hover:bg-[#EEF2E5]"
+                                        >
+                                          {savedReview ? 'Edit Review' : 'Write a Review'}
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {savedReview?.comment && !isEditingThis && (
+                                      <p className="mt-1.5 text-[11px] italic text-[#6C7167]">
+                                        &ldquo;{savedReview.comment}&rdquo;
+                                      </p>
+                                    )}
+
+                                    {isEditingThis && (
+                                      <form
+                                        onSubmit={async (e) => {
+                                          e.preventDefault();
+                                          if (!reviewRating || reviewRating < 1) {
+                                            setReviewNotice({ type: 'error', text: 'Please select 1 to 5 stars.' });
+                                            return;
+                                          }
+                                          setSubmittingReview(true);
+                                          setReviewNotice({ type: '', text: '' });
+                                          try {
+                                            const res = editingReviewId
+                                              ? await api.put(`/customer/order-reviews/${editingReviewId}`, {
+                                                  rating: reviewRating,
+                                                  review_text: reviewText,
+                                                })
+                                              : await api.post('/customer/order-reviews', {
+                                                  order_id: o.id,
+                                                  order_item_id: item.id,
+                                                  rating: reviewRating,
+                                                  review_text: reviewText,
+                                                });
+
+                                            const saved = res.review;
+                                            setOrders((prev) =>
+                                              prev.map((ord) =>
+                                                ord.id !== o.id
+                                                  ? ord
+                                                  : {
+                                                      ...ord,
+                                                      order_items: (ord.order_items || []).map((it) =>
+                                                        it.id === item.id ? { ...it, review: saved } : it
+                                                      ),
+                                                    }
+                                              )
+                                            );
+                                            setActiveReviewKey('');
+                                            setEditingReviewId(null);
+                                            setReviewNotice({
+                                              type: 'success',
+                                              text: editingReviewId
+                                                ? `Updated your ${reviewRating}-star review for ${item.product_name_snapshot}.`
+                                                : `Thank you! Submitted your ${reviewRating}-star rating for ${item.product_name_snapshot}.`,
+                                            });
+                                          } catch (err) {
+                                            setReviewNotice({
+                                              type: 'error',
+                                              text: err.message || 'Could not save your review.',
+                                            });
+                                          } finally {
+                                            setSubmittingReview(false);
+                                          }
+                                        }}
+                                        className="mt-3 space-y-2.5 border-t border-[#E7E6DA] pt-2.5"
+                                      >
+                                        <div className="flex items-center justify-between text-[11px] text-[#6C7167]">
+                                          <span>Selected rating: <strong className="text-[#193A22]">{reviewRating} / 5 stars</strong></span>
+                                        </div>
+                                        <textarea
+                                          rows={2}
+                                          placeholder="Share your feedback on taste, freshness, or packaging (optional)..."
+                                          value={reviewText}
+                                          onChange={(e) => setReviewText(e.target.value)}
+                                          className="w-full rounded-xl border border-[#E7E6DA] bg-[#FAF8F1] px-3 py-2 text-xs text-[#292D27] focus:border-[#254C2B] focus:outline-none"
+                                        />
+                                        <div className="flex justify-end gap-2">
+                                          <button
+                                            type="button"
+                                            disabled={submittingReview}
+                                            onClick={() => {
+                                              setActiveReviewKey('');
+                                              setEditingReviewId(null);
+                                            }}
+                                            className="rounded-full border border-[#E7E6DA] bg-white px-3.5 py-1 text-[11px] font-medium text-[#6C7167] hover:bg-[#FAF8F1]"
+                                          >
+                                            Cancel
+                                          </button>
+                                          <button
+                                            type="submit"
+                                            disabled={submittingReview}
+                                            className="rounded-full bg-[#254C2B] px-4 py-1 text-[11px] font-semibold text-white hover:bg-[#193A22] disabled:opacity-60"
+                                          >
+                                            {submittingReview ? 'Submitting...' : editingReviewId ? 'Update Review' : 'Submit Review'}
+                                          </button>
+                                        </div>
+                                      </form>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })}

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import InvoiceModal from '../components/InvoiceModal';
+import DeleteAllButton from '../components/DeleteAllButton';
 import {
   Button,
   Card,
@@ -293,6 +294,17 @@ export default function OrdersPage() {
       <PageHeader
         title="Order Management"
         subtitle="Manage customers, orders, payments and delivery status."
+        actions={
+          <DeleteAllButton
+            sectionName="Orders"
+            endpoint="/orders"
+            onSuccess={async (count) => {
+              setSuccessMsg(`Deleted ${count} order record(s) from Orders.`);
+              await load();
+            }}
+            onError={setError}
+          />
+        }
       />
 
       {error && <InlineAlert type="error" message={error} />}

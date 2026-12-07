@@ -3,6 +3,11 @@ import { getSupabaseAdmin } from '../config/supabase.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
 import { recordAuditLog } from '../utils/audit.js';
+import {
+  assertDeleteAllConfirmed,
+  deleteAllFromTable,
+  deleteOrderDependentRows,
+} from '../utils/deleteAllHelper.js';
 
 const router = Router();
 router.use(requireAdmin);
@@ -89,6 +94,32 @@ router.patch(
     });
 
     res.json({ customer });
+  })
+);
+
+// DELETE /api/customers — Delete all customer records and dependent customer/order data
+router.delete(
+  '/',
+  asyncHandler(async (req, res) => {
+    assertDeleteAllConfirmed(req);
+    const supabase = getSupabaseAdmin();
+
+    await deleteAllFromTable(supabase, 'customer_notifications', { ignoreMissingTable: true });
+    await deleteAllFromTable(supabase, 'customer_addresses');
+    await deleteAllFromTable(supabase, 'wishlists', { ignoreMissingTable: true });
+    await deleteAllFromTable(supabase, 'product_reviews', { ignoreMissingTable: true });
+    await deleteOrderDependentRows(supabase);
+    const deletedCount = await deleteAllFromTable(supabase, 'customers');
+
+    await recordAuditLog({
+      actorUserId: req.admin.id,
+      actorEmail: req.admin.email,
+      action: 'customers.delete_all',
+      entityType: 'customers',
+      summary: `Deleted all ${deletedCount} customer record(s)`,
+    });
+
+    res.json({ deletedCount, section: 'Customers' });
   })
 );
 

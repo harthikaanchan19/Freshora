@@ -11,6 +11,14 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState('');
 
   async function verifyAdminSession(nextSession) {
+    const isAdminRoute =
+      typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+    if (!isAdminRoute) {
+      setAdmin(null);
+      setLoading(false);
+      return;
+    }
+
     if (!nextSession?.access_token) {
       setAdmin(null);
       setLoading(false);

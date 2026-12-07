@@ -284,13 +284,116 @@ router.get(
     const orders = assertSupabaseOk(
       await supabase
         .from('orders')
-        .select('id, order_number, order_status, payment_status, grand_total, placed_at, order_items ( id, product_name_snapshot, variant_label_snapshot, quantity )')
+        .select(
+          'id, order_number, order_status, payment_status, grand_total, placed_at, estimated_delivery_start, estimated_delivery_end, order_items ( id, product_id, product_name_snapshot, variant_label_snapshot, quantity )'
+        )
         .eq('customer_id', req.customer.id)
         .is('deleted_at', null)
         .order('placed_at', { ascending: false }),
       'Failed to fetch orders'
     );
-    res.json({ orders: orders || [] });
+
+    const orderIds = (orders || []).map((o) => o.id);
+    const productIds = Array.from(
+      new Set(
+        (orders || [])
+          .flatMap((o) => o.order_items || [])
+          .map((it) => it.product_id)
+          .filter(Boolean)
+      )
+    );
+
+    let shipmentsByOrder = {};
+    const imageByProduct = {};
+    let reviewsByItemId = {};
+    let reviewsByOrderProd = {};
+
+    const [shipRes, mediaRes, revRes] = await Promise.all([
+      orderIds.length > 0
+        ? supabase
+            .from('shipments')
+            .select('id, order_id, courier_name, tracking_number, tracking_url, shipping_date, estimated_delivery_date, current_status, updated_at')
+            .in('order_id', orderIds)
+        : Promise.resolve({ data: [] }),
+      productIds.length > 0
+        ? supabase
+            .from('product_media')
+            .select('product_id, bucket_name, object_path, is_primary, display_order')
+            .in('product_id', productIds)
+            .order('is_primary', { ascending: false })
+            .order('display_order', { ascending: true })
+        : Promise.resolve({ data: [] }),
+      orderIds.length > 0
+        ? supabase
+            .from('product_reviews')
+            .select('*')
+            .eq('customer_id', req.customer.id)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    if (shipRes.error) {
+      console.error('[CustomerOrders] shipments lookup error:', {
+        route: 'GET /api/customer/orders',
+        customerId: req.customer.id,
+        code: shipRes.error.code || null,
+        message: shipRes.error.message,
+      });
+    }
+    if (mediaRes.error) {
+      console.error('[CustomerOrders] product_media lookup error:', {
+        route: 'GET /api/customer/orders',
+        customerId: req.customer.id,
+        code: mediaRes.error.code || null,
+        message: mediaRes.error.message,
+      });
+    }
+    if (revRes.error) {
+      console.error('[CustomerOrders] product_reviews lookup error:', {
+        route: 'GET /api/customer/orders',
+        customerId: req.customer.id,
+        code: revRes.error.code || null,
+        message: revRes.error.message,
+      });
+    }
+
+    shipmentsByOrder = Object.fromEntries((shipRes.data || []).map((s) => [s.order_id, s]));
+    for (const r of revRes.data || []) {
+      if (r.order_item_id) {
+        reviewsByItemId[r.order_item_id] = r;
+      }
+      if (r.order_id && r.product_id) {
+        reviewsByOrderProd[`${r.order_id}:${r.product_id}`] = r;
+      } else if (r.product_id && !reviewsByOrderProd[`*:${r.product_id}`]) {
+        reviewsByOrderProd[`*:${r.product_id}`] = r;
+      }
+    }
+
+    for (const m of mediaRes.data || []) {
+      if (!imageByProduct[m.product_id] && m.object_path) {
+        imageByProduct[m.product_id] =
+          supabase.storage.from(m.bucket_name || 'product-media').getPublicUrl(m.object_path).data?.publicUrl || null;
+      }
+    }
+
+    res.json({
+      orders: (orders || []).map((o) => {
+        const ship = shipmentsByOrder[o.id] || null;
+        return {
+          ...o,
+          is_delivered: o.order_status === 'delivered' || ship?.current_status === 'Delivered',
+          order_items: (o.order_items || []).map((it) => ({
+            ...it,
+            product_image_url: imageByProduct[it.product_id] || null,
+            review:
+              reviewsByItemId[it.id] ||
+              reviewsByOrderProd[`${o.id}:${it.product_id}`] ||
+              reviewsByOrderProd[`*:${it.product_id}`] ||
+              null,
+          })),
+          shipment: ship,
+        };
+      }),
+    });
   })
 );
 
@@ -397,6 +500,43 @@ router.get(
 );
 
 router.get(
+  '/orders/:id/tracking',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const order = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .select('id, order_number, order_status, payment_status, placed_at, estimated_delivery_start, estimated_delivery_end')
+        .eq('id', req.params.id)
+        .eq('customer_id', req.customer.id)
+        .is('deleted_at', null)
+        .maybeSingle(),
+      'Failed to fetch order tracking'
+    );
+    if (!order) throw new AppError('Order not found', 404);
+
+    const { data: shipment } = await supabase
+      .from('shipments')
+      .select('id, order_id, courier_name, tracking_number, tracking_url, shipping_date, estimated_delivery_date, current_status, updated_at')
+      .eq('order_id', order.id)
+      .maybeSingle();
+
+    let events = [];
+    if (shipment) {
+      const { data: evRows } = await supabase
+        .from('shipment_events')
+        .select('id, status, description, event_timestamp, created_at')
+        .eq('shipment_id', shipment.id)
+        .order('event_timestamp', { ascending: true })
+        .order('created_at', { ascending: true });
+      events = evRows || [];
+    }
+
+    res.json({ order, shipment: shipment || null, events });
+  })
+);
+
+router.get(
   '/orders/:id',
   asyncHandler(async (req, res) => {
     const supabase = getSupabaseAdmin();
@@ -476,6 +616,26 @@ router.get(
       order.estimated_delivery_start = window.estimated_delivery_start;
       order.estimated_delivery_end = window.estimated_delivery_end;
     }
+
+    const { data: shipment } = await supabase
+      .from('shipments')
+      .select('id, order_id, courier_name, tracking_number, tracking_url, shipping_date, estimated_delivery_date, current_status, updated_at')
+      .eq('order_id', order.id)
+      .maybeSingle();
+
+    let shipmentEvents = [];
+    if (shipment) {
+      const { data: evRows } = await supabase
+        .from('shipment_events')
+        .select('id, status, description, event_timestamp, created_at')
+        .eq('shipment_id', shipment.id)
+        .order('event_timestamp', { ascending: true })
+        .order('created_at', { ascending: true });
+      shipmentEvents = evRows || [];
+    }
+
+    order.shipment = shipment || null;
+    order.shipment_events = shipmentEvents;
 
     res.json({ order });
   })
@@ -788,6 +948,143 @@ router.post(
       payment_status: order.payment_status,
       payment_record: paymentRecord,
     });
+  })
+);
+
+// --- Per-Order-Item Ratings & Reviews (Delivered Orders Only) ---
+router.post(
+  '/order-reviews',
+  asyncHandler(async (req, res) => {
+    const { order_id, order_item_id, rating, review_text } = req.body || {};
+    const numericRating = Number(rating);
+
+    if (!order_id || !order_item_id) {
+      throw new AppError('order_id and order_item_id are required', 400);
+    }
+    if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+      throw new AppError('Rating must be a whole number between 1 and 5', 400);
+    }
+
+    const supabase = getSupabaseAdmin();
+    const order = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .select('id, customer_id, order_status')
+        .eq('id', order_id)
+        .eq('customer_id', req.customer.id)
+        .is('deleted_at', null)
+        .maybeSingle(),
+      'Failed to verify order'
+    );
+    if (!order) throw new AppError('Order not found', 404);
+
+    const { data: shipment } = await supabase
+      .from('shipments')
+      .select('current_status')
+      .eq('order_id', order.id)
+      .maybeSingle();
+
+    const isDelivered = order.order_status === 'delivered' || shipment?.current_status === 'Delivered';
+    if (!isDelivered) {
+      throw new AppError('You can rate products only after the order is delivered.', 403);
+    }
+
+    const orderItem = assertSupabaseOk(
+      await supabase
+        .from('order_items')
+        .select('id, order_id, product_id')
+        .eq('id', order_item_id)
+        .eq('order_id', order.id)
+        .maybeSingle(),
+      'Failed to verify purchased item'
+    );
+    if (!orderItem || !orderItem.product_id) {
+      throw new AppError('Purchased product item not found in this order', 404);
+    }
+
+    // Prevent duplicate review for the same customer and order_item_id
+    const { data: existingItemRev } = await supabase
+      .from('product_reviews')
+      .select('id')
+      .eq('customer_id', req.customer.id)
+      .eq('order_item_id', orderItem.id)
+      .maybeSingle();
+
+    if (existingItemRev) {
+      throw new AppError('You have already rated this purchased item.', 409);
+    }
+
+    const cleanComment = review_text ? String(review_text).trim().slice(0, 1000) : null;
+    const insertPayload = {
+      product_id: orderItem.product_id,
+      customer_id: req.customer.id,
+      order_id: order.id,
+      order_item_id: orderItem.id,
+      rating: numericRating,
+      comment: cleanComment,
+      is_verified_purchase: true,
+      moderation_status: 'approved',
+    };
+
+    let reviewRes = await supabase.from('product_reviews').insert(insertPayload).select().single();
+
+    // Graceful fallback if migration 005 (order_item_id column) is not yet applied
+    if (reviewRes.error && String(reviewRes.error.message || '').includes('order_item_id')) {
+      const { order_item_id: _omit, ...fallbackPayload } = insertPayload;
+      reviewRes = await supabase.from('product_reviews').insert(fallbackPayload).select().single();
+    }
+
+    if (reviewRes.error) {
+      if (reviewRes.error.code === '23505') {
+        throw new AppError('You have already rated this product.', 409);
+      }
+      throw new AppError(reviewRes.error.message || 'Failed to save review', 400);
+    }
+
+    res.status(201).json({ review: reviewRes.data });
+  })
+);
+
+router.put(
+  '/order-reviews/:reviewId',
+  asyncHandler(async (req, res) => {
+    const { reviewId } = req.params;
+    const { rating, review_text } = req.body || {};
+    const numericRating = Number(rating);
+
+    if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+      throw new AppError('Rating must be a whole number between 1 and 5', 400);
+    }
+
+    const supabase = getSupabaseAdmin();
+    const existing = assertSupabaseOk(
+      await supabase
+        .from('product_reviews')
+        .select('id, customer_id')
+        .eq('id', reviewId)
+        .eq('customer_id', req.customer.id)
+        .maybeSingle(),
+      'Failed to load review'
+    );
+    if (!existing) throw new AppError('Review not found', 404);
+
+    const cleanComment = review_text !== undefined ? (String(review_text).trim().slice(0, 1000) || null) : undefined;
+    const updated = assertSupabaseOk(
+      await supabase
+        .from('product_reviews')
+        .update({
+          rating: numericRating,
+          ...(cleanComment !== undefined ? { comment: cleanComment } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existing.id)
+        .eq('customer_id', req.customer.id)
+        .select()
+        .single(),
+      'Failed to update review'
+    );
+
+    res.json({ review: updated });
   })
 );
 

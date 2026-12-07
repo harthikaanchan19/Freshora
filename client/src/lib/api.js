@@ -108,7 +108,7 @@ export const api = {
   post: (path, body) => apiRequest(path, { method: 'POST', body }),
   put: (path, body) => apiRequest(path, { method: 'PUT', body }),
   patch: (path, body) => apiRequest(path, { method: 'PATCH', body }),
-  delete: (path) => apiRequest(path, { method: 'DELETE' }),
+  delete: (path, body) => apiRequest(path, { method: 'DELETE', body }),
   upload: (path, formData) => apiRequest(path, { method: 'POST', body: formData, isFormData: true }),
   download: downloadApiFile,
 };

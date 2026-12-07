@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Eye, Search, Users } from 'lucide-react';
 import { api } from '../lib/api';
+import DeleteAllButton from '../components/DeleteAllButton';
 import {
   Button,
   Card,
@@ -23,6 +24,7 @@ export default function CustomersPage() {
   const [status, setStatus] = useState('active');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
 
   async function load() {
     setLoading(true);
@@ -75,8 +77,23 @@ export default function CustomersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Customers" subtitle="View customer profiles, saved addresses, and order history summaries." />
+      <PageHeader
+        title="Customers"
+        subtitle="View customer profiles, saved addresses, and order history summaries."
+        actions={
+          <DeleteAllButton
+            sectionName="Customers"
+            endpoint="/customers"
+            onSuccess={async (count) => {
+              setSuccessMsg(`Deleted ${count} customer record(s).`);
+              await load();
+            }}
+            onError={setError}
+          />
+        }
+      />
       {error && <InlineAlert type="error" message={error} />}
+      {successMsg && <InlineAlert type="success" message={successMsg} />}
 
       <Card>
         <form

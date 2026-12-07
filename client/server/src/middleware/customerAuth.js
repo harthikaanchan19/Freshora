@@ -29,20 +29,39 @@ async function resolveCustomerFromToken(token) {
 
     const { data: created, error: createErr } = await supabase
       .from('customers')
-      .insert({
-        auth_user_id: authUser.id,
-        full_name: fullName,
-        email: authUser.email || null,
-        phone: authUser.phone || authUser.user_metadata?.phone || null,
-        account_status: 'active',
-      })
+      .upsert(
+        {
+          auth_user_id: authUser.id,
+          full_name: fullName,
+          email: authUser.email || null,
+          phone: authUser.phone || authUser.user_metadata?.phone || null,
+          account_status: 'active',
+        },
+        { onConflict: 'auth_user_id' }
+      )
       .select('id, auth_user_id, full_name, email, phone, account_status, created_at')
       .single();
 
     if (createErr) {
-      throw new AppError('Failed to initialize customer profile', 500);
+      // Handle concurrent first-login race gracefully by re-selecting
+      const { data: raced } = await supabase
+        .from('customers')
+        .select('id, auth_user_id, full_name, email, phone, account_status, created_at')
+        .eq('auth_user_id', authUser.id)
+        .maybeSingle();
+
+      if (raced) {
+        customer = raced;
+      } else {
+        console.error('[CustomerAuth] Failed to initialize customer profile:', {
+          code: createErr.code || null,
+          message: createErr.message,
+        });
+        throw new AppError('Failed to initialize customer profile', 500);
+      }
+    } else {
+      customer = created;
     }
-    customer = created;
   }
 
   if (customer.account_status !== 'active') {

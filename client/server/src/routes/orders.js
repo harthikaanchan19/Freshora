@@ -4,6 +4,7 @@ import { requireAdmin } from '../middleware/auth.js';
 import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { ensureOrderInvoice, renderInvoicePdfBuffer } from '../utils/invoice.js';
+import { assertDeleteAllConfirmed, deleteOrderDependentRows } from '../utils/deleteAllHelper.js';
 import { createCustomerNotification } from '../utils/customerNotifications.js';
 
 const router = Router();
@@ -439,6 +440,25 @@ router.get(
     res.setHeader('Content-Disposition', `attachment; filename="FRESHORA-Invoice-${safeOrderNum}.pdf"`);
     res.setHeader('Content-Length', pdfBuffer.length);
     res.send(pdfBuffer);
+  })
+);
+
+router.delete(
+  '/',
+  asyncHandler(async (req, res) => {
+    assertDeleteAllConfirmed(req);
+    const supabase = getSupabaseAdmin();
+    const deletedCount = await deleteOrderDependentRows(supabase);
+
+    await recordAuditLog({
+      actorUserId: req.admin.id,
+      actorEmail: req.admin.email,
+      action: 'orders.delete_all',
+      entityType: 'orders',
+      summary: `Deleted all ${deletedCount} order record(s)`,
+    });
+
+    res.json({ deletedCount, section: 'Orders' });
   })
 );
 

@@ -56,6 +56,7 @@ export function CustomerAuthProvider({ children }) {
       }
       setSession(nextSession);
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        if (event === 'SIGNED_IN') setLoading(true);
         fetchCustomerProfile(nextSession);
       }
     });
@@ -81,6 +82,10 @@ export function CustomerAuthProvider({ children }) {
     if (!supabase) throw new Error('Supabase is not configured');
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
+    if (data?.session) {
+      setSession(data.session);
+      await fetchCustomerProfile(data.session);
+    }
     return data;
   }
 

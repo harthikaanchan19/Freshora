@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
+  ExternalLink,
   HelpCircle,
   Home,
   MapPin,
@@ -14,6 +16,7 @@ import {
   Pencil,
   Receipt,
   RotateCcw,
+  Truck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -526,33 +529,21 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
 
   return (
     <div className="min-h-[80vh] bg-[#FAF8F1] pt-6 pb-16 text-[#292D27]">
-      <div className="mx-auto max-w-7xl space-y-5 px-4 sm:px-6">
-        {/* Breadcrumb */}
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-[#6C7167]">
-          <Link to="/" className="inline-flex items-center gap-1 font-medium text-[#254C2B] hover:underline">
-            <Home className="h-3.5 w-3.5" />
-            Home
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <Link to="/account" className="font-medium text-[#254C2B] hover:underline">
-            My Orders
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <span className="font-medium text-[#292D27]">Order Details</span>
-        </nav>
-
-        {/* Order Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h1 className="font-serif-store text-3xl text-[#193A22] sm:text-4xl">
-            {isConfirmation ? 'Order Confirmation' : 'Order Details'}
-          </h1>
-
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs sm:text-sm">
-            <div className="flex items-center gap-2">
-              <span className="text-[#6C7167]">Order ID:</span>
-              <span className="font-mono font-bold text-[#193A22]">
+      <div className="mx-auto max-w-7xl space-y-4 px-4 sm:px-6">
+        {/* Minimal Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E7E6DA] pb-4">
+          <div className="space-y-1.5">
+            <Link
+              to="/account"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#254C2B] hover:underline"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to My Orders
+            </Link>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-mono text-xl font-bold text-[#193A22] sm:text-2xl">
                 {order.order_number}
-              </span>
+              </h1>
               <button
                 type="button"
                 onClick={handleCopyOrderId}
@@ -563,8 +554,17 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
                 {copied ? <Check className="h-3 w-3 text-[#6F963C]" /> : <Copy className="h-3 w-3" />}
                 {copied ? 'Copied' : 'Copy'}
               </button>
+              <span className="inline-flex rounded-full border border-[#6F963C]/30 bg-[#EEF2E5] px-2.5 py-0.5 text-[11px] font-semibold capitalize text-[#193A22]">
+                {order.shipment?.current_status || order.order_status.replace(/_/g, ' ')}
+              </span>
+              <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${paymentBadge.cls}`}>
+                {paymentBadge.label}
+              </span>
             </div>
-            <span className="text-[#6C7167]">
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[#6C7167]">
+            <span>
               Placed on:{' '}
               <strong className="font-medium text-[#292D27]">
                 {formatDateTime(order.placed_at || order.created_at)}
@@ -590,41 +590,6 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
           </div>
         )}
 
-        {/* Prominent Order Status Banner */}
-        <div className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 sm:px-6 ${banner.bg}`}>
-          <div className="flex items-start gap-3.5">
-            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${banner.iconBg}`}>
-              <BannerIcon className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className={`text-base font-bold sm:text-lg ${banner.titleColor}`}>{banner.title}</h2>
-                <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${paymentBadge.cls}`}>
-                  {paymentBadge.label}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-[#6C7167] sm:text-sm">
-                {banner.subtitle}
-              </p>
-              {estimatedDeliveryText && (
-                <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#254C2B]">
-                  <Clock className="h-3.5 w-3.5 text-[#6F963C]" />
-                  Estimated Delivery: {estimatedDeliveryText}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleTrackOrder}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#254C2B]/25 bg-white px-4 text-xs font-semibold text-[#254C2B] shadow-2xs transition-colors hover:bg-[#EEF2E5]"
-          >
-            <MapPin className="h-3.5 w-3.5 text-[#6F963C]" />
-            Track Order
-          </button>
-        </div>
-
         {/* Three-Column Desktop Layout */}
         <div className="grid items-start gap-5 lg:grid-cols-12">
           {/* Left Column: Vertical Order Tracking Timeline */}
@@ -632,11 +597,95 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
             ref={trackingRef}
             className="rounded-2xl border border-[#E7E6DA] bg-white p-5 shadow-2xs lg:col-span-3"
           >
-            <h2 className="mb-4 text-sm font-bold text-[#193A22]">
+            <h2 className="mb-4 flex items-center gap-2 text-sm font-bold text-[#193A22]">
+              <Truck className="h-4 w-4 text-[#6F963C]" />
               Order Tracking
             </h2>
 
-            <ol className="relative space-y-5">
+            {order.shipment && (
+              <div className="mb-5 space-y-2 rounded-xl border border-[#E7E6DA] bg-[#FAF8F1] p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#6C7167]">Status</span>
+                  <span className="rounded-full bg-[#EEF2E5] px-2.5 py-0.5 text-[11px] font-semibold text-[#193A22]">
+                    {order.shipment.current_status}
+                  </span>
+                </div>
+                {order.shipment.courier_name && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#6C7167]">Courier</span>
+                    <span className="font-semibold text-[#193A22]">{order.shipment.courier_name}</span>
+                  </div>
+                )}
+                {order.shipment.tracking_number && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#6C7167]">Tracking ID</span>
+                    <span className="font-mono font-semibold text-[#292D27]">{order.shipment.tracking_number}</span>
+                  </div>
+                )}
+                {order.shipment.estimated_delivery_date && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#6C7167]">Est. Delivery</span>
+                    <span className="font-medium text-[#254C2B]">
+                      {new Date(order.shipment.estimated_delivery_date).toLocaleDateString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </span>
+                  </div>
+                )}
+                {order.shipment.tracking_url && (
+                  <a
+                    href={order.shipment.tracking_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#254C2B] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#193A22]"
+                  >
+                    Track Shipment <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+            )}
+
+            {Array.isArray(order.shipment_events) && order.shipment_events.length > 0 ? (
+              <ol className="relative space-y-5">
+                {order.shipment_events.map((ev, idx) => {
+                  const isLast = idx === order.shipment_events.length - 1;
+                  const isFailed = ev.status === 'Delivery Failed' || ev.status === 'Returned';
+                  return (
+                    <li key={ev.id} className="relative flex items-start gap-3">
+                      {!isLast && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-6 left-[11px] h-[calc(100%-4px)] w-0.5 bg-[#6F963C]"
+                        />
+                      )}
+                      <span
+                        className={`relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                          isFailed
+                            ? 'border-red-600 bg-red-600 text-white'
+                            : 'border-[#254C2B] bg-[#254C2B] text-white'
+                        }`}
+                      >
+                        {isFailed ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+                      </span>
+                      <div className="min-w-0 pt-0.5">
+                        <p className={`text-xs font-semibold ${isFailed ? 'text-red-700' : 'text-[#254C2B]'}`}>
+                          {ev.status}
+                        </p>
+                        {ev.description && (
+                          <p className="mt-0.5 text-[11px] text-[#292D27]">{ev.description}</p>
+                        )}
+                        <p className="mt-0.5 text-[11px] text-[#6C7167]">
+                          {formatDateTime(ev.event_timestamp || ev.created_at)}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <ol className="relative space-y-5">
               {timelineSteps.map((step, idx) => {
                 const isLast = idx === timelineSteps.length - 1;
                 return (
@@ -686,7 +735,8 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
                   </li>
                 );
               })}
-            </ol>
+              </ol>
+            )}
           </div>
 
           {/* Middle Column: Ordered Items + Delivery Address */}
@@ -840,47 +890,27 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
                 order.payment_status === 'refunded' ||
                 order.payment_status === 'partially_refunded' ||
                 order.invoice_number) && (
-                <>
-                  <button
-                    type="button"
-                    disabled={loadingInvoice}
-                    onClick={async () => {
-                      setLoadingInvoice(true);
-                      try {
-                        await api.download(
-                          `/customer/orders/${order.id}/invoice/pdf`,
-                          `FRESHORA-Invoice-${order.order_number}.pdf`
-                        );
-                      } catch (err) {
-                        setNotice({ type: 'error', text: err.message || 'Failed to download invoice PDF.' });
-                      } finally {
-                        setLoadingInvoice(false);
-                      }
-                    }}
-                    className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-[#254C2B] bg-white text-xs font-semibold text-[#254C2B] transition-colors hover:bg-[#EEF2E5] disabled:opacity-60"
-                  >
-                    <Receipt className="h-4 w-4" />
-                    {loadingInvoice ? 'Preparing PDF...' : 'Download Invoice (PDF)'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={loadingInvoice}
-                    onClick={async () => {
-                      setLoadingInvoice(true);
-                      try {
-                        const res = await api.get(`/customer/orders/${order.id}/invoice`);
-                        setInvoice(res.invoice);
-                      } catch (err) {
-                        setNotice({ type: 'error', text: err.message || 'Invoice not available yet.' });
-                      } finally {
-                        setLoadingInvoice(false);
-                      }
-                    }}
-                    className="flex h-9 w-full items-center justify-center gap-2 rounded-full border border-[#E7E6DA] bg-[#FAF8F1] text-xs font-medium text-[#193A22] transition-colors hover:bg-[#EEF2E5] disabled:opacity-60"
-                  >
-                    View Invoice Preview
-                  </button>
-                </>
+                <button
+                  type="button"
+                  disabled={loadingInvoice}
+                  onClick={async () => {
+                    setLoadingInvoice(true);
+                    try {
+                      await api.download(
+                        `/customer/orders/${order.id}/invoice/pdf`,
+                        `FRESHORA-Invoice-${order.order_number}.pdf`
+                      );
+                    } catch (err) {
+                      setNotice({ type: 'error', text: err.message || 'Failed to download invoice PDF.' });
+                    } finally {
+                      setLoadingInvoice(false);
+                    }
+                  }}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-[#254C2B] bg-white text-xs font-semibold text-[#254C2B] transition-colors hover:bg-[#EEF2E5] disabled:opacity-60"
+                >
+                  <Receipt className="h-4 w-4" />
+                  {loadingInvoice ? 'Preparing PDF...' : 'Download Invoice'}
+                </button>
               )}
 
               <button

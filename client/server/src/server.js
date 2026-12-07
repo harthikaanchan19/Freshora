@@ -17,6 +17,7 @@ import promotionsRoutes from './routes/promotions.js';
 import taxesRoutes from './routes/taxes.js';
 import couponsRoutes from './routes/coupons.js';
 import ordersRoutes from './routes/orders.js';
+import shipmentsRoutes from './routes/shipments.js';
 import paymentsRoutes from './routes/payments.js';
 import customersRoutes from './routes/customers.js';
 import contentRoutes from './routes/content.js';
@@ -42,14 +43,27 @@ if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
   allowedOrigins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
 }
 
+const isDevLocalViteOrigin = (origin) =>
+  !process.env.VERCEL &&
+  env.nodeEnv !== 'production' &&
+  /^http:\/\/(localhost|127\.0\.0\.1):517[0-9]$/.test(origin);
+
 const corsOptions = {
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin) || (process.env.VERCEL && origin.endsWith('.vercel.app'))) {
+    if (
+      !origin ||
+      allowedOrigins.includes(origin) ||
+      isDevLocalViteOrigin(origin) ||
+      (process.env.VERCEL && origin.endsWith('.vercel.app'))
+    ) {
       return callback(null, true);
     }
     return callback(null, false);
   },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Idempotency-Key'],
   credentials: true,
+  optionsSuccessStatus: 204,
 };
 
 app.use(cors(corsOptions));
@@ -89,6 +103,7 @@ app.use('/api/promotions', promotionsRoutes);
 app.use('/api/taxes', taxesRoutes);
 app.use('/api/coupons', couponsRoutes);
 app.use('/api/orders', ordersRoutes);
+app.use('/api/shipments', shipmentsRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/customers', customersRoutes);
 app.use('/api/content', contentRoutes);

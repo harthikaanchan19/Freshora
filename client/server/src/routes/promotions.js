@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from '../config/supabase.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
 import { recordAuditLog } from '../utils/audit.js';
+import { assertDeleteAllConfirmed, deleteAllFromTable } from '../utils/deleteAllHelper.js';
 
 const router = Router();
 router.use(requireAdmin);
@@ -125,6 +126,25 @@ router.delete(
     const supabase = getSupabaseAdmin();
     assertSupabaseOk(await supabase.from('price_promotions').delete().eq('id', req.params.id), 'Failed to delete promotion');
     res.json({ deleted: true });
+  })
+);
+
+router.delete(
+  '/',
+  asyncHandler(async (req, res) => {
+    assertDeleteAllConfirmed(req);
+    const supabase = getSupabaseAdmin();
+    const deletedCount = await deleteAllFromTable(supabase, 'price_promotions');
+
+    await recordAuditLog({
+      actorUserId: req.admin.id,
+      actorEmail: req.admin.email,
+      action: 'promotions.delete_all',
+      entityType: 'price_promotions',
+      summary: `Deleted all ${deletedCount} promotion record(s)`,
+    });
+
+    res.json({ deletedCount, section: 'Pricing & Promotions' });
   })
 );
 

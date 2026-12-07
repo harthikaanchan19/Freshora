@@ -6,6 +6,7 @@ import { recordAuditLog } from '../utils/audit.js';
 import { createCustomerNotification } from '../utils/customerNotifications.js';
 import { buildRefundConfirmationEmail, sendTransactionalEmail } from '../utils/email.js';
 import { refundRazorpayPayment } from '../utils/razorpay.js';
+import { assertDeleteAllConfirmed, deleteAllFromTable } from '../utils/deleteAllHelper.js';
 
 const router = Router();
 router.use(requireAdmin);
@@ -217,6 +218,30 @@ router.post(
       refund: refundRow,
       payment_status: nextPaymentStatus,
     });
+  })
+);
+
+// DELETE /api/payments — Delete all payment, refund, and webhook log records (does not call Razorpay)
+router.delete(
+  '/',
+  asyncHandler(async (req, res) => {
+    assertDeleteAllConfirmed(req);
+    const supabase = getSupabaseAdmin();
+
+    const refCount = await deleteAllFromTable(supabase, 'refund_records', { ignoreMissingTable: true });
+    const whCount = await deleteAllFromTable(supabase, 'razorpay_webhook_events', { ignoreMissingTable: true });
+    const payCount = await deleteAllFromTable(supabase, 'payment_records');
+    const deletedCount = payCount + refCount + whCount;
+
+    await recordAuditLog({
+      actorUserId: req.admin.id,
+      actorEmail: req.admin.email,
+      action: 'payments.delete_all',
+      entityType: 'payment_records',
+      summary: `Deleted ${payCount} payment(s), ${refCount} refund(s), and ${whCount} webhook event(s)`,
+    });
+
+    res.json({ deletedCount, section: 'Payments & Refunds' });
   })
 );
 
