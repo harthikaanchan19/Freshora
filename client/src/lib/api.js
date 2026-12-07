@@ -1,8 +1,38 @@
 import { supabase } from './supabase';
 
-const API_BASE =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.PROD ? '/api' : 'http://localhost:5000/api');
+const LOCAL_API_BASE = 'http://localhost:5000/api';
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+function isLocalUrl(url) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
+}
+
+function resolveApiBase() {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim();
+  const isBrowser = typeof window !== 'undefined';
+  const isProdRuntime =
+    import.meta.env.PROD ||
+    (isBrowser && !LOCAL_HOSTS.has(window.location.hostname));
+
+  if (isProdRuntime) {
+    if (!configured || isLocalUrl(configured)) {
+      return '/api';
+    }
+    return configured.replace(/\/+$/, '');
+  }
+
+  return (configured || LOCAL_API_BASE).replace(/\/+$/, '');
+}
+
+export const API_BASE = resolveApiBase();
+
+function buildApiUrl(path) {
+  let normalizedPath = `/${String(path || '').replace(/^\/+/, '')}`;
+  if (API_BASE.endsWith('/api') && (normalizedPath === '/api' || normalizedPath.startsWith('/api/'))) {
+    normalizedPath = normalizedPath.slice(4) || '/';
+  }
+  return `${API_BASE}${normalizedPath}`;
+}
 
 async function getAccessToken(explicitToken) {
   if (explicitToken) return explicitToken;
@@ -22,7 +52,7 @@ export async function apiRequest(path, { method = 'GET', body, isFormData = fals
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(buildApiUrl(path), {
     method,
     headers,
     signal,

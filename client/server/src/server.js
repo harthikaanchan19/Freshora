@@ -29,12 +29,30 @@ const app = express();
 app.set('trust proxy', 1);
 
 app.use(helmet());
-app.use(
-  cors({
-    origin: env.corsOrigin.split(',').map((s) => s.trim()),
-    credentials: true,
-  })
-);
+const allowedOrigins = env.corsOrigin
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+if (process.env.VERCEL_URL) {
+  allowedOrigins.push(`https://${process.env.VERCEL_URL}`);
+}
+if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+  allowedOrigins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+}
+
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin) || (process.env.VERCEL && origin.endsWith('.vercel.app'))) {
+      return callback(null, true);
+    }
+    return callback(null, false);
+  },
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
