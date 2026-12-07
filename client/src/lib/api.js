@@ -73,6 +73,36 @@ export async function apiRequest(path, { method = 'GET', body, isFormData = fals
   return data;
 }
 
+export async function downloadApiFile(path, fallbackFilename = 'FRESHORA-Invoice.pdf') {
+  const token = await getAccessToken();
+  const headers = {};
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(buildApiUrl(path), { method: 'GET', headers });
+  if (!res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+    throw new Error(data?.error || `Download failed (${res.status})`);
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
+}
+
 export const api = {
   get: (path, opts) => apiRequest(path, opts),
   post: (path, body) => apiRequest(path, { method: 'POST', body }),
@@ -80,4 +110,5 @@ export const api = {
   patch: (path, body) => apiRequest(path, { method: 'PATCH', body }),
   delete: (path) => apiRequest(path, { method: 'DELETE' }),
   upload: (path, formData) => apiRequest(path, { method: 'POST', body: formData, isFormData: true }),
+  download: downloadApiFile,
 };

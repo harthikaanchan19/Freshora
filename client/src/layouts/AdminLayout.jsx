@@ -6,6 +6,7 @@ import {
   Bell,
   Boxes,
   ChevronDown,
+  CreditCard,
   FolderTree,
   Image,
   LayoutDashboard,
@@ -55,6 +56,7 @@ const NAV_GROUPS = [
     label: 'Sales & Pricing',
     items: [
       { to: '/admin/orders', label: 'Orders', icon: ShoppingBag },
+      { to: '/admin/payments', label: 'Payments & Refunds', icon: CreditCard },
       { to: '/admin/customers', label: 'Customers', icon: Users },
       { to: '/admin/promotions', label: 'Pricing & Promotions', icon: Tag },
       { to: '/admin/coupons', label: 'Coupons', icon: BadgePercent },

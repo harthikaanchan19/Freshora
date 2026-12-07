@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import InvoiceModal from '../../components/InvoiceModal';
 import { useCart } from '../../context/CartContext';
 
 const PRE_SHIPMENT_STATUSES = new Set([
@@ -232,6 +233,8 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
   // Modals
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [invoice, setInvoice] = useState(null);
+  const [loadingInvoice, setLoadingInvoice] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   const [editAddrOpen, setEditAddrOpen] = useState(false);
@@ -833,6 +836,53 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
 
             {/* Action Buttons */}
             <div className="space-y-2.5 rounded-2xl border border-[#E7E6DA] bg-white p-4 shadow-2xs">
+              {(order.payment_status === 'paid' ||
+                order.payment_status === 'refunded' ||
+                order.payment_status === 'partially_refunded' ||
+                order.invoice_number) && (
+                <>
+                  <button
+                    type="button"
+                    disabled={loadingInvoice}
+                    onClick={async () => {
+                      setLoadingInvoice(true);
+                      try {
+                        await api.download(
+                          `/customer/orders/${order.id}/invoice/pdf`,
+                          `FRESHORA-Invoice-${order.order_number}.pdf`
+                        );
+                      } catch (err) {
+                        setNotice({ type: 'error', text: err.message || 'Failed to download invoice PDF.' });
+                      } finally {
+                        setLoadingInvoice(false);
+                      }
+                    }}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-[#254C2B] bg-white text-xs font-semibold text-[#254C2B] transition-colors hover:bg-[#EEF2E5] disabled:opacity-60"
+                  >
+                    <Receipt className="h-4 w-4" />
+                    {loadingInvoice ? 'Preparing PDF...' : 'Download Invoice (PDF)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingInvoice}
+                    onClick={async () => {
+                      setLoadingInvoice(true);
+                      try {
+                        const res = await api.get(`/customer/orders/${order.id}/invoice`);
+                        setInvoice(res.invoice);
+                      } catch (err) {
+                        setNotice({ type: 'error', text: err.message || 'Invoice not available yet.' });
+                      } finally {
+                        setLoadingInvoice(false);
+                      }
+                    }}
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-full border border-[#E7E6DA] bg-[#FAF8F1] text-xs font-medium text-[#193A22] transition-colors hover:bg-[#EEF2E5] disabled:opacity-60"
+                  >
+                    View Invoice Preview
+                  </button>
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={handleRepeatOrder}
@@ -1008,6 +1058,18 @@ export default function CustomerOrderDetailPage({ isConfirmation = false }) {
             </form>
           </div>
         </div>
+      )}
+      {invoice && (
+        <InvoiceModal
+          invoice={invoice}
+          onClose={() => setInvoice(null)}
+          onDownloadPdf={() =>
+            api.download(
+              `/customer/orders/${order.id}/invoice/pdf`,
+              `FRESHORA-Invoice-${order.order_number}.pdf`
+            )
+          }
+        />
       )}
     </div>
   );

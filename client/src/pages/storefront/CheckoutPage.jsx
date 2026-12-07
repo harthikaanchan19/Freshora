@@ -58,6 +58,7 @@ export default function CheckoutPage() {
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState('');
   const [serverCart, setServerCart] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() =>
@@ -74,8 +75,18 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (items.length > 0) {
       validateWithServer().then(setServerCart).catch(() => {});
+      api
+        .post('/checkout/preview', {
+          items: items.map((i) => ({ variant_id: i.variant_id, quantity: i.quantity, unit_price: i.unit_price })),
+          coupon_code: appliedCoupon?.code || null,
+          address_id: selectedAddressId || null,
+        })
+        .then(setPreview)
+        .catch(() => {});
+    } else {
+      setPreview(null);
     }
-  }, [items]);
+  }, [items, selectedAddressId, appliedCoupon?.code]);
 
   async function loadAddresses() {
     if (!isAuthenticated) return;
@@ -248,6 +259,79 @@ export default function CheckoutPage() {
         coupon_code: appliedCoupon?.code || null,
       });
 
+      if (res.payment_available && res.razorpay) {
+        if (!window.Razorpay) {
+          throw new Error('Razorpay payment script failed to load. Please refresh and try again.');
+        }
+
+        const selectedAddress = addresses.find((a) => a.id === selectedAddressId);
+        const rawContact =
+          customer?.phone ||
+          selectedAddress?.phone ||
+          res.order?.delivery_address_snapshot?.phone ||
+          '';
+        const normalizedContact = String(rawContact).replace(/[\s()-]/g, '');
+
+        const rzp = new window.Razorpay({
+          key: res.razorpay.key_id,
+          amount: res.razorpay.amount,
+          currency: res.razorpay.currency || 'INR',
+          name: 'FRESHORA',
+          description: `Order ${res.order.order_number} — Fresh Juice. Real Goodness.`,
+          order_id: res.razorpay.order_id,
+          remember_customer: false,
+          prefill: {
+            name: customer?.full_name || selectedAddress?.recipient_name || '',
+            email: customer?.email || '',
+            contact: normalizedContact,
+          },
+          theme: { color: '#254C2B' },
+          handler: async (rzpResponse) => {
+            try {
+              await api.post('/checkout/verify-payment', {
+                order_id: res.order.id,
+                razorpay_order_id: rzpResponse.razorpay_order_id,
+                razorpay_payment_id: rzpResponse.razorpay_payment_id,
+                razorpay_signature: rzpResponse.razorpay_signature,
+              });
+              clearCart();
+              navigate(`/order-confirmation/${res.order.id}`, { replace: true });
+            } catch (verifyErr) {
+              setError(verifyErr.message || 'Payment verification failed. Contact support with your payment ID.');
+              setPlacing(false);
+            }
+          },
+          modal: {
+            ondismiss: async () => {
+              await api
+                .post('/checkout/payment-failed', {
+                  order_id: res.order.id,
+                  razorpay_order_id: res.razorpay.order_id,
+                  reason: 'checkout_dismissed',
+                })
+                .catch(() => {});
+              setError('Payment was cancelled before completion. No charge was captured.');
+              setPlacing(false);
+            },
+          },
+        });
+
+        rzp.on('payment.failed', async (failResp) => {
+          await api
+            .post('/checkout/payment-failed', {
+              order_id: res.order.id,
+              razorpay_order_id: res.razorpay.order_id,
+              reason: failResp?.error?.description || 'payment_failed',
+            })
+            .catch(() => {});
+          setError(failResp?.error?.description || 'Payment failed. Please try again.');
+          setPlacing(false);
+        });
+
+        rzp.open();
+        return;
+      }
+
       clearCart();
       navigate(`/order-confirmation/${res.order.id}`, { replace: true });
     } catch (err) {
@@ -299,9 +383,14 @@ export default function CheckoutPage() {
     );
   }
 
-  const effectiveSubtotal = serverCart?.subtotal ?? subtotal;
-  const discount = appliedCoupon?.discountAmount || 0;
-  const estimatedTotal = Math.max(0, effectiveSubtotal - discount);
+  const effectiveSubtotal = preview?.subtotal ?? serverCart?.subtotal ?? subtotal;
+  const discount = preview?.discount_amount ?? appliedCoupon?.discountAmount ?? 0;
+  const deliveryCharge = preview?.delivery_charge ?? 0;
+  const taxAmount = preview?.tax_amount ?? 0;
+  const cgstAmount = preview?.cgst_amount ?? 0;
+  const sgstAmount = preview?.sgst_amount ?? 0;
+  const igstAmount = preview?.igst_amount ?? 0;
+  const estimatedTotal = preview?.grand_total ?? Math.max(0, effectiveSubtotal - discount);
   const currentStep = selectedAddressId ? 2 : 1; // 0: Cart, 1: Delivery, 2: Review, 3: Confirmation
 
   const steps = [
@@ -609,19 +698,43 @@ export default function CheckoutPage() {
                   <span>-₹{discount.toFixed(2)}</span>
                 </div>
               )}
+              {cgstAmount > 0 || sgstAmount > 0 ? (
+                <>
+                  <div className="flex justify-between text-xs text-[#6C7167]">
+                    <span>CGST</span>
+                    <span>₹{cgstAmount.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-xs text-[#6C7167]">
+                    <span>SGST</span>
+                    <span>₹{sgstAmount.toFixed(2)}</span>
+                  </div>
+                </>
+              ) : igstAmount > 0 ? (
+                <div className="flex justify-between text-xs text-[#6C7167]">
+                  <span>IGST</span>
+                  <span>₹{igstAmount.toFixed(2)}</span>
+                </div>
+              ) : taxAmount > 0 ? (
+                <div className="flex justify-between text-xs text-[#6C7167]">
+                  <span>GST</span>
+                  <span>₹{taxAmount.toFixed(2)}</span>
+                </div>
+              ) : null}
               <div className="flex justify-between text-xs text-[#6C7167]">
-                <span>Taxes & Delivery</span>
-                <span>Calculated per store config</span>
+                <span>Delivery Charge</span>
+                <span>{deliveryCharge > 0 ? `₹${deliveryCharge.toFixed(2)}` : 'Free / Per Store Config'}</span>
               </div>
               <div className="flex justify-between border-t border-[#E7E6DA] pt-2.5 text-base font-semibold text-[#193A22]">
-                <span>Estimated Total</span>
+                <span>Total Payable</span>
                 <span>₹{estimatedTotal.toFixed(2)}</span>
               </div>
             </div>
 
-            <p className="mt-4 rounded-xl border border-[#E7E6DA] bg-[#FAF8F1] px-3 py-2 text-xs text-[#6C7167]">
-              Online payment is temporarily unavailable. Your order will be placed with Payment Pending status.
-            </p>
+            {preview && !preview.payment_available && (
+              <p className="mt-4 rounded-xl border border-[#E7E6DA] bg-[#FAF8F1] px-3 py-2 text-xs text-[#6C7167]">
+                Online payment is temporarily unavailable. Your order will be placed with Payment Pending status.
+              </p>
+            )}
 
             <button
               type="button"
@@ -629,7 +742,7 @@ export default function CheckoutPage() {
               onClick={handlePlaceOrder}
               className="mt-6 flex h-12 w-full items-center justify-center rounded-full bg-[#254C2B] text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#193A22] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {placing ? 'Placing Order...' : 'Place Order'}
+              {placing ? 'Processing...' : preview?.payment_available ? `Pay ₹${estimatedTotal.toFixed(2)}` : 'Place Order'}
             </button>
           </div>
         </aside>

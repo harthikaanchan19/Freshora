@@ -5,6 +5,7 @@ import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { createCustomerNotification } from '../utils/customerNotifications.js';
 import { computeEstimatedDeliveryWindow } from '../utils/deliveryEstimate.js';
+import { ensureOrderInvoice, renderInvoicePdfBuffer } from '../utils/invoice.js';
 
 const router = Router();
 router.use(requireCustomer);
@@ -290,6 +291,108 @@ router.get(
       'Failed to fetch orders'
     );
     res.json({ orders: orders || [] });
+  })
+);
+
+router.get(
+  '/orders/:id/invoice',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const order = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .select('id, customer_id, order_number, payment_status, invoice_number')
+        .eq('id', req.params.id)
+        .eq('customer_id', req.customer.id)
+        .is('deleted_at', null)
+        .maybeSingle(),
+      'Failed to load order'
+    );
+    if (!order) throw new AppError('Order not found', 404);
+
+    const eligibleForInvoice =
+      ['paid', 'refunded', 'partially_refunded', 'refund_pending'].includes(order.payment_status) ||
+      Boolean(order.invoice_number);
+
+    if (!eligibleForInvoice) {
+      throw new AppError('Invoice is not available until payment is confirmed.', 404);
+    }
+
+    const invoice = await ensureOrderInvoice(supabase, {
+      orderId: order.id,
+      paymentStatus: order.payment_status,
+    });
+
+    if (!invoice) {
+      throw new AppError('Unable to generate invoice for this order.', 500);
+    }
+
+    res.json({ invoice });
+  })
+);
+
+router.get(
+  '/orders/:id/invoice/pdf',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const order = assertSupabaseOk(
+      await supabase
+        .from('orders')
+        .select('id, customer_id, order_number, payment_status, invoice_number')
+        .eq('id', req.params.id)
+        .eq('customer_id', req.customer.id)
+        .is('deleted_at', null)
+        .maybeSingle(),
+      'Failed to load order'
+    );
+    if (!order) throw new AppError('Order not found', 404);
+
+    const eligibleForInvoice =
+      ['paid', 'refunded', 'partially_refunded', 'refund_pending'].includes(order.payment_status) ||
+      Boolean(order.invoice_number);
+
+    if (!eligibleForInvoice) {
+      throw new AppError('Invoice is not available until payment is confirmed.', 404);
+    }
+
+    const invoice = await ensureOrderInvoice(supabase, {
+      orderId: order.id,
+      paymentStatus: order.payment_status,
+    });
+    if (!invoice) {
+      throw new AppError('Unable to generate invoice PDF.', 500);
+    }
+
+    const pdfBuffer = await renderInvoicePdfBuffer(invoice);
+    const safeOrderNum = String(order.order_number || order.id).replace(/[^A-Za-z0-9_-]/g, '');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="FRESHORA-Invoice-${safeOrderNum}.pdf"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    res.send(pdfBuffer);
+  })
+);
+
+router.get(
+  '/payments',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const { data: orders } = await supabase
+      .from('orders')
+      .select('id, order_number, grand_total, payment_status, placed_at, payment_records ( * )')
+      .eq('customer_id', req.customer.id)
+      .is('deleted_at', null)
+      .order('placed_at', { ascending: false });
+
+    const payments = (orders || []).flatMap((o) =>
+      (o.payment_records || []).map((pr) => ({
+        ...pr,
+        order_number: o.order_number,
+        order_payment_status: o.payment_status,
+        placed_at: o.placed_at,
+      }))
+    );
+
+    res.json({ payments });
   })
 );
 

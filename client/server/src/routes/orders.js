@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from '../config/supabase.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { AppError, asyncHandler, assertSupabaseOk } from '../utils/errors.js';
 import { recordAuditLog } from '../utils/audit.js';
+import { ensureOrderInvoice, renderInvoicePdfBuffer } from '../utils/invoice.js';
 import { createCustomerNotification } from '../utils/customerNotifications.js';
 
 const router = Router();
@@ -387,6 +388,57 @@ router.delete(
       order_number: data.order_number,
       deleted_at: data.deleted_at,
     });
+  })
+);
+
+router.get(
+  '/:id/invoice',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const { data: order } = await supabase
+      .from('orders')
+      .select('id, payment_status')
+      .eq('id', req.params.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (!order) throw new AppError('Order not found', 404);
+
+    const invoice = await ensureOrderInvoice(supabase, {
+      orderId: order.id,
+      paymentStatus: order.payment_status,
+    });
+
+    if (!invoice) throw new AppError('Unable to generate invoice for this order', 500);
+    res.json({ invoice });
+  })
+);
+
+router.get(
+  '/:id/invoice/pdf',
+  asyncHandler(async (req, res) => {
+    const supabase = getSupabaseAdmin();
+    const { data: order } = await supabase
+      .from('orders')
+      .select('id, order_number, payment_status')
+      .eq('id', req.params.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (!order) throw new AppError('Order not found', 404);
+
+    const invoice = await ensureOrderInvoice(supabase, {
+      orderId: order.id,
+      paymentStatus: order.payment_status,
+    });
+    if (!invoice) throw new AppError('Unable to generate invoice PDF', 500);
+
+    const pdfBuffer = await renderInvoicePdfBuffer(invoice);
+    const safeOrderNum = String(order.order_number || order.id).replace(/[^A-Za-z0-9_-]/g, '');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="FRESHORA-Invoice-${safeOrderNum}.pdf"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    res.send(pdfBuffer);
   })
 );
 

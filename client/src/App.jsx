@@ -21,6 +21,7 @@ import PromotionsPage from './pages/PromotionsPage';
 import CouponsPage from './pages/CouponsPage';
 import TaxesPage from './pages/TaxesPage';
 import OrdersPage from './pages/OrdersPage';
+import PaymentsPage from './pages/PaymentsPage';
 import CustomersPage from './pages/CustomersPage';
 import ContentPage from './pages/ContentPage';
 import ShippingPage from './pages/ShippingPage';
@@ -172,6 +173,7 @@ export default function App() {
                     <Route path="taxes" element={<TaxesPage />} />
                     <Route path="orders" element={<OrdersPage />} />
                     <Route path="orders/:id" element={<OrdersPage />} />
+                    <Route path="payments" element={<PaymentsPage />} />
                     <Route path="customers" element={<CustomersPage />} />
                     <Route path="content" element={<ContentPage />} />
                     <Route path="shipping" element={<ShippingPage />} />

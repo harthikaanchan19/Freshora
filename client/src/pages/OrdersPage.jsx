@@ -8,6 +8,7 @@ import {
   Clock,
   CreditCard,
   Eye,
+  FileText,
   IndianRupee,
   Mail,
   MapPin,
@@ -20,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import InvoiceModal from '../components/InvoiceModal';
 import {
   Button,
   Card,
@@ -115,6 +117,7 @@ export default function OrdersPage() {
   // Delete order confirmation state
   const [orderToDelete, setOrderToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [activeInvoice, setActiveInvoice] = useState(null);
 
   async function load(filters = appliedFilters) {
     setLoading(true);
@@ -974,6 +977,24 @@ export default function OrdersPage() {
                     <span className="text-muted-text">Payment Verification</span>
                     <StatusBadge status={selectedOrder.payment_status} />
                   </div>
+                  <div className="pt-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        try {
+                          const res = await api.get(`/orders/${selectedOrder.id}/invoice`);
+                          setActiveInvoice(res.invoice);
+                        } catch (err) {
+                          setError(err.message || 'Failed to load invoice');
+                        }
+                      }}
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      View / Print Invoice
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1063,6 +1084,19 @@ export default function OrdersPage() {
           </div>
         )}
       </Modal>
+
+      {activeInvoice && (
+        <InvoiceModal
+          invoice={activeInvoice}
+          onClose={() => setActiveInvoice(null)}
+          onDownloadPdf={() =>
+            api.download(
+              `/orders/${activeInvoice.order_id}/invoice/pdf`,
+              `FRESHORA-Invoice-${activeInvoice.order_number || activeInvoice.order_id}.pdf`
+            )
+          }
+        />
+      )}
     </div>
   );
 }

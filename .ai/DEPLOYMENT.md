@@ -1,20 +1,31 @@
-# FRESHORA — Deployment & Environments
+# FRESHORA — Deployment & Environments (Vercel Multi-Service)
 
-**Last updated:** 2026-12-03 21:40 IST  
-**Status:** Not deployed (no repository or hosting configured)
+**Last updated:** 2026-12-07
 
-## Current Status
-- **GitHub repository:** Not configured (`H:\FRESHORA` is not yet a git repository)
-- **Frontend hosting:** Vercel mentioned in planning prompt, not confirmed in `PROJECT_OVERVIEW (3).md`
-- **Backend hosting (Express.js):** TO BE CONFIRMED
-- **Supabase environment:** TO BE CONFIRMED (project URL, region, keys not yet supplied)
-- **Domain / DNS:** TO BE CONFIRMED
-- **Razorpay mode:** TO BE CONFIRMED (must remain test mode until owner approval)
+## Vercel Architecture
+- **Root `vercel.json`:** Uses Vercel `services` (`client` at `client/` with `vite`, `server` at `client/server/` with `express` entrypoint `src/server.js`) and `rewrites` (`/api/(.*)` → `server`, `/(.*)` → `client`).
+- **SPA Fallback:** `client/vercel.json` rewrites `/(.*)` → `/index.html` for React Router.
+- **Vercel Project Settings:** Set **Root Directory** to `.` (repository root).
 
-## Secrets Checklist (Never Commit)
-- `SUPABASE_URL` (in `server/.env` and `VITE_SUPABASE_URL` in `client/.env`)
-- `VITE_SUPABASE_PUBLISHABLE_KEY` (in `client/.env`)
-- `SUPABASE_SECRET_KEY` (in `server/.env` ONLY — NEVER expose to Vite/browser)
-- `RAZORPAY_KEY_ID` (future Phase 5)
-- `RAZORPAY_KEY_SECRET` (future Phase 5, server-only)
-- `RAZORPAY_WEBHOOK_SECRET` (future Phase 5, server-only)
+## Required Environment Variables
+
+### Frontend (`VITE_*` — safe for browser)
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+- `VITE_API_BASE_URL=/api`
+
+### Backend (Server-only secrets — NEVER use `VITE_` prefix)
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SECRET_KEY`
+- `NODE_ENV=production`
+- `CORS_ORIGIN=https://<your-vercel-domain>`
+- `RAZORPAY_KEY_ID`
+- `RAZORPAY_KEY_SECRET`
+- `RAZORPAY_WEBHOOK_SECRET`
+- `RESEND_API_KEY` *(optional, for order/refund emails)*
+- `EMAIL_FROM` *(optional, e.g. `FRESHORA <orders@yourdomain.com>`)*
+
+## Dashboard Configuration
+- **Supabase Auth → URL Configuration:** Add `https://<your-vercel-domain>/**` to Redirect URLs and set Site URL to `https://<your-vercel-domain>`.
+- **Razorpay Dashboard → Webhooks:** Add `https://<your-vercel-domain>/api/checkout/webhook`, set the Webhook Secret matching `RAZORPAY_WEBHOOK_SECRET`, and subscribe to `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, `refund.processed`, `refund.failed`.

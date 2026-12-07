@@ -36,6 +36,12 @@ router.put(
       invoice_legal_name: req.body.invoice_legal_name ?? null,
       invoice_address: req.body.invoice_address ?? null,
       invoice_footer_note: req.body.invoice_footer_note ?? null,
+      is_gst_registered: Boolean(req.body.is_gst_registered),
+      gstin: req.body.gstin ? String(req.body.gstin).trim().toUpperCase() : null,
+      registered_state: req.body.registered_state ? String(req.body.registered_state).trim() : null,
+      support_email: req.body.support_email ? String(req.body.support_email).trim() : null,
+      support_phone: req.body.support_phone ? String(req.body.support_phone).trim() : null,
+      shipping_is_taxable: Boolean(req.body.shipping_is_taxable),
       updated_by: req.admin.id,
     };
 

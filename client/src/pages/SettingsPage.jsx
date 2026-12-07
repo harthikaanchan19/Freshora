@@ -94,6 +94,50 @@ export default function SettingsPage() {
           </label>
 
           <hr className="border-soft-border" />
+          <h2 className="text-lg font-semibold text-heading-ink">GST Registration &amp; Contact Details</h2>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={Boolean(settings.is_gst_registered)}
+              onChange={(e) => setSettings({ ...settings, is_gst_registered: e.target.checked })}
+            />
+            FRESHORA is GST-registered (enables Tax Invoice &amp; GST breakdown)
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="GSTIN (Only if GST-registered)"
+              placeholder="e.g., 29ABCDE1234F1Z5"
+              value={settings.gstin || ''}
+              onChange={(e) => setSettings({ ...settings, gstin: e.target.value.toUpperCase() })}
+            />
+            <Input
+              label="Registered Business State"
+              placeholder="e.g., Karnataka"
+              value={settings.registered_state || ''}
+              onChange={(e) => setSettings({ ...settings, registered_state: e.target.value })}
+            />
+            <Input
+              label="Support Email"
+              type="email"
+              value={settings.support_email || ''}
+              onChange={(e) => setSettings({ ...settings, support_email: e.target.value })}
+            />
+            <Input
+              label="Support Phone"
+              value={settings.support_phone || ''}
+              onChange={(e) => setSettings({ ...settings, support_phone: e.target.value })}
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={Boolean(settings.shipping_is_taxable)}
+              onChange={(e) => setSettings({ ...settings, shipping_is_taxable: e.target.checked })}
+            />
+            Apply GST to delivery charges (when GST-registered)
+          </label>
+
+          <hr className="border-soft-border" />
           <h2 className="text-lg font-semibold text-heading-ink">Invoice Business Details (Only Verified Values)</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <Input

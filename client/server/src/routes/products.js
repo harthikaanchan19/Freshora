@@ -148,6 +148,9 @@ router.post(
       primary_supplier_id,
       seo_title,
       seo_description,
+      hsn_code,
+      gst_rate_percent,
+      is_tax_inclusive,
       category_ids = [],
       ingredients = [],
     } = req.body;
@@ -177,6 +180,9 @@ router.post(
         primary_supplier_id: primary_supplier_id || null,
         seo_title: seo_title || null,
         seo_description: seo_description || null,
+        ...(hsn_code !== undefined ? { hsn_code: hsn_code?.trim() || null } : {}),
+        ...(gst_rate_percent !== undefined && gst_rate_percent !== '' ? { gst_rate_percent: Number(gst_rate_percent) } : {}),
+        ...(is_tax_inclusive !== undefined && is_tax_inclusive !== null ? { is_tax_inclusive: Boolean(is_tax_inclusive) } : {}),
         created_by: req.admin.id,
         updated_by: req.admin.id,
       })
@@ -278,6 +284,21 @@ router.put(
           primary_supplier_id: primary_supplier_id || null,
           seo_title: seo_title ?? null,
           seo_description: seo_description ?? null,
+          ...(req.body.hsn_code !== undefined ? { hsn_code: req.body.hsn_code?.trim() || null } : {}),
+          ...(req.body.gst_rate_percent !== undefined
+            ? {
+                gst_rate_percent:
+                  req.body.gst_rate_percent === '' || req.body.gst_rate_percent === null
+                    ? null
+                    : Number(req.body.gst_rate_percent),
+              }
+            : {}),
+          ...(req.body.is_tax_inclusive !== undefined
+            ? {
+                is_tax_inclusive:
+                  req.body.is_tax_inclusive === null ? null : Boolean(req.body.is_tax_inclusive),
+              }
+            : {}),
           archived_at: archivedAt,
           updated_by: req.admin.id,
         })
