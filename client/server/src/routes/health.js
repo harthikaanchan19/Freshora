@@ -47,18 +47,25 @@ function classifySupabaseError(error) {
 }
 
 router.get('/', async (_req, res) => {
+  let clientInitialized = false;
   let dbStatus = 'not_configured';
   let dbMessage = env.isSupabaseConfigured
     ? 'Supabase configured'
-    : 'Supabase credentials not configured yet';
+    : `Missing or placeholder env vars: ${env.missingEnv.join(', ')}`;
 
   if (env.isSupabaseConfigured) {
     try {
       const supabase = getSupabaseAdmin();
-      const { error } = await supabase.from('profiles').select('id, email').limit(1);
+      clientInitialized = Boolean(supabase);
+      const { error } = await supabase.from('categories').select('id').limit(1);
       if (error) {
         dbStatus = classifySupabaseError(error);
         dbMessage = error.message;
+        console.error('[Health Check] Supabase query failed:', {
+          status: dbStatus,
+          code: error.code || null,
+          message: error.message,
+        });
       } else {
         dbStatus = 'connected';
         dbMessage = 'Connected to Supabase PostgreSQL';
@@ -66,15 +73,37 @@ router.get('/', async (_req, res) => {
     } catch (err) {
       dbStatus = classifySupabaseError(err);
       dbMessage = err.message;
+      console.error('[Health Check] Supabase initialization/query error:', {
+        status: dbStatus,
+        message: err.message,
+      });
     }
+  } else {
+    console.warn('[Health Check] Supabase not configured. Missing:', env.missingEnv.join(', '));
   }
 
-  res.json({
+  const dbConnected = dbStatus === 'connected';
+
+  res.status(200).json({
     success: true,
     message: 'FRESHORA Backend is running',
     status: 'ok',
     service: 'freshora-admin-api',
     timestamp: new Date().toISOString(),
+    backend: {
+      available: true,
+      status: 'ok',
+    },
+    supabaseClient: {
+      configured: env.isSupabaseConfigured,
+      initialized: clientInitialized,
+      missingEnv: env.missingEnv,
+    },
+    database: {
+      connected: dbConnected,
+      status: dbStatus,
+      message: dbMessage,
+    },
     supabase: {
       configured: env.isSupabaseConfigured,
       status: dbStatus,

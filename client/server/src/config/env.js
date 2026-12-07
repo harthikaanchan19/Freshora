@@ -12,15 +12,23 @@ const isPlaceholder = (val) =>
   val.includes('YOUR_PROJECT_ID') ||
   val.includes('PASTE_YOUR_');
 
-const requiredEnv = [
-  'SUPABASE_URL',
-  'SUPABASE_SECRET_KEY',
-  'SUPABASE_PUBLISHABLE_KEY',
-];
+const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
+const supabaseSecretKey = (
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  ''
+).trim();
+const supabasePublishableKey = (
+  process.env.SUPABASE_PUBLISHABLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  ''
+).trim();
 
-const missingEnv = requiredEnv.filter((key) =>
-  isPlaceholder(process.env[key])
-);
+const missingEnv = [
+  isPlaceholder(supabaseUrl) ? 'SUPABASE_URL' : null,
+  isPlaceholder(supabaseSecretKey) ? 'SUPABASE_SECRET_KEY' : null,
+  isPlaceholder(supabasePublishableKey) ? 'SUPABASE_PUBLISHABLE_KEY' : null,
+].filter(Boolean);
 
 const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
 const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
@@ -31,9 +39,9 @@ export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
 
-  supabaseUrl: process.env.SUPABASE_URL || 'https://btamtmnjtepbfnvbitvf.supabase.co',
-  SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY,
-  supabasePublishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_ZLkhSNyYDbE3NwoubGF5dw_b5m5YBdu',
+  supabaseUrl,
+  supabaseSecretKey,
+  supabasePublishableKey,
 
   razorpayKeyId,
   razorpayKeySecret,

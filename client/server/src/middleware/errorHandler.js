@@ -9,7 +9,10 @@ export function errorHandler(err, req, res, _next) {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (statusCode >= 500) {
-    console.error(`[API Error] ${req.method} ${req.originalUrl}:`, err.message);
+    console.error(`[API Error] ${req.method} ${req.originalUrl} (${statusCode}):`, {
+      message: err.message,
+      code: err.code || err.details?.code || undefined,
+    });
   }
 
   res.status(statusCode).json({
