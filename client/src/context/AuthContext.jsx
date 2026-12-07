@@ -20,10 +20,15 @@ export function AuthProvider({ children }) {
     try {
       setAuthError('');
       const data = await api.get('/auth/me', { token: nextSession.access_token });
+      if (!data || typeof data !== 'object' || !data.admin) {
+        throw new Error(
+          'Unable to verify admin profile: the server returned an unexpected response.'
+        );
+      }
       setAdmin(data.admin);
     } catch (err) {
       setAdmin(null);
-      setAuthError(err.message || 'Not authorized for Admin Panel access');
+      setAuthError(err?.message || 'Not authorized for Admin Panel access');
     } finally {
       setLoading(false);
     }

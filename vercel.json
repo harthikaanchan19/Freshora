@@ -13,12 +13,16 @@
   },
   "rewrites": [
     {
-      "source": "/api/:match*",
-      "destination": { "service": "server" }
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "server"
+      }
     },
     {
       "source": "/(.*)",
-      "destination": { "service": "client" }
+      "destination": {
+        "service": "client"
+      }
     }
   ]
 }

@@ -17,8 +17,8 @@ export function CustomerAuthProvider({ children }) {
     }
     try {
       const res = await api.get('/customer/profile', { token: activeSession.access_token });
-      setCustomer(res.customer);
-      return res.customer;
+      setCustomer(res?.customer || null);
+      return res?.customer || null;
     } catch {
       setCustomer(null);
       return null;
