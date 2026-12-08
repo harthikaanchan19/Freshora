@@ -6,6 +6,12 @@ import { recordAuditLog } from '../utils/audit.js';
 import { createCustomerNotification } from '../utils/customerNotifications.js';
 import { computeEstimatedDeliveryWindow } from '../utils/deliveryEstimate.js';
 import { ensureOrderInvoice, renderInvoicePdfBuffer } from '../utils/invoice.js';
+import {
+  isValidFullName,
+  isValidIndianPhone,
+  isValidIndianPincode,
+  normalizeIndianPhone,
+} from '../utils/validation.js';
 
 const router = Router();
 router.use(requireCustomer);
@@ -19,8 +25,14 @@ router.put(
   '/profile',
   asyncHandler(async (req, res) => {
     const fullName = String(req.body?.full_name || '').trim();
-    const phone = req.body?.phone ? String(req.body.phone).trim() : null;
-    if (!fullName) throw new AppError('Full name is required', 400);
+    const rawPhone = req.body?.phone ? String(req.body.phone).trim() : '';
+    if (!isValidFullName(fullName)) {
+      throw new AppError('Full name is required and must contain letters and spaces only', 400);
+    }
+    if (rawPhone && !isValidIndianPhone(rawPhone)) {
+      throw new AppError('Enter a valid 10-digit Indian mobile number', 400);
+    }
+    const phone = rawPhone ? normalizeIndianPhone(rawPhone) : null;
 
     const supabase = getSupabaseAdmin();
     const customer = assertSupabaseOk(
@@ -74,6 +86,19 @@ router.post(
     if (!recipient_name?.trim() || !phone?.trim() || !address_line1?.trim() || !city?.trim() || !state?.trim() || !postal_code?.trim()) {
       throw new AppError('Recipient name, phone, address line 1, city, state, and PIN code are required', 400);
     }
+    if (!isValidFullName(recipient_name)) {
+      throw new AppError('Recipient name must contain letters and spaces only', 400);
+    }
+    if (!isValidIndianPhone(phone)) {
+      throw new AppError('Enter a valid 10-digit Indian mobile number', 400);
+    }
+    if (address_line1.trim().length < 5) {
+      throw new AppError('Please enter a complete street address', 400);
+    }
+    if (!isValidIndianPincode(postal_code)) {
+      throw new AppError('PIN code must be a valid 6-digit Indian PIN code', 400);
+    }
+    const cleanPhone = normalizeIndianPhone(phone);
 
     const supabase = getSupabaseAdmin();
     if (is_default) {
@@ -90,7 +115,7 @@ router.post(
           customer_id: req.customer.id,
           label: label?.trim() || null,
           recipient_name: recipient_name.trim(),
-          phone: phone.trim(),
+          phone: cleanPhone,
           address_line1: address_line1.trim(),
           address_line2: address_line2?.trim() || null,
           landmark: landmark?.trim() || null,

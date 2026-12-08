@@ -151,12 +151,20 @@ router.post(
       hsn_code,
       gst_rate_percent,
       is_tax_inclusive,
+      season_start_date,
+      season_end_date,
       category_ids = [],
       ingredients = [],
     } = req.body;
 
     if (!name?.trim() || !slug?.trim()) {
       throw new AppError('Product name and slug are required', 400);
+    }
+
+    const cleanSeasonStart = season_start_date ? String(season_start_date).trim() : null;
+    const cleanSeasonEnd = season_end_date ? String(season_end_date).trim() : null;
+    if (cleanSeasonStart && cleanSeasonEnd && cleanSeasonEnd < cleanSeasonStart) {
+      throw new AppError('Season End Date cannot be earlier than Season Start Date', 400);
     }
 
     const supabase = getSupabaseAdmin();
@@ -183,6 +191,8 @@ router.post(
         ...(hsn_code !== undefined ? { hsn_code: hsn_code?.trim() || null } : {}),
         ...(gst_rate_percent !== undefined && gst_rate_percent !== '' ? { gst_rate_percent: Number(gst_rate_percent) } : {}),
         ...(is_tax_inclusive !== undefined && is_tax_inclusive !== null ? { is_tax_inclusive: Boolean(is_tax_inclusive) } : {}),
+        season_start_date: cleanSeasonStart,
+        season_end_date: cleanSeasonEnd,
         created_by: req.admin.id,
         updated_by: req.admin.id,
       })
@@ -260,6 +270,23 @@ router.put(
       throw new AppError('Product name and slug are required', 400);
     }
 
+    const cleanSeasonStart =
+      req.body.season_start_date !== undefined
+        ? req.body.season_start_date
+          ? String(req.body.season_start_date).trim()
+          : null
+        : existing.season_start_date;
+    const cleanSeasonEnd =
+      req.body.season_end_date !== undefined
+        ? req.body.season_end_date
+          ? String(req.body.season_end_date).trim()
+          : null
+        : existing.season_end_date;
+
+    if (cleanSeasonStart && cleanSeasonEnd && cleanSeasonEnd < cleanSeasonStart) {
+      throw new AppError('Season End Date cannot be earlier than Season Start Date', 400);
+    }
+
     const nextStatus = status || existing.status;
     const archivedAt = nextStatus === 'archived' ? existing.archived_at || new Date().toISOString() : null;
 
@@ -299,6 +326,8 @@ router.put(
                   req.body.is_tax_inclusive === null ? null : Boolean(req.body.is_tax_inclusive),
               }
             : {}),
+          season_start_date: cleanSeasonStart,
+          season_end_date: cleanSeasonEnd,
           archived_at: archivedAt,
           updated_by: req.admin.id,
         })
@@ -346,6 +375,44 @@ router.put(
 
     const fullRes = await supabase.from('products').select(PRODUCT_SELECT).eq('id', id).single();
     res.json({ product: withPublicMediaUrls(supabase, assertSupabaseOk(fullRes)) });
+  })
+);
+
+router.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const supabase = getSupabaseAdmin();
+
+    const { data: existing } = await supabase
+      .from('products')
+      .select('id, name')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (!existing) throw new AppError('Product not found', 404);
+
+    const { error } = await supabase.from('products').delete().eq('id', id);
+    if (error) {
+      if (error.code === '23503') {
+        throw new AppError(
+          'Cannot delete this product because it is referenced by existing orders. Archive it instead to hide it from the storefront.',
+          409
+        );
+      }
+      throw new AppError(error.message || 'Failed to delete product', 400);
+    }
+
+    await recordAuditLog({
+      actorUserId: req.admin.id,
+      actorEmail: req.admin.email,
+      action: 'product.delete',
+      entityType: 'products',
+      entityId: id,
+      summary: `Deleted product ${existing.name}`,
+    });
+
+    res.json({ deleted: true });
   })
 );
 

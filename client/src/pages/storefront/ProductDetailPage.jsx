@@ -53,10 +53,18 @@ export default function ProductDetailPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get(`/store/products/${slug}`);
+      const now = new Date();
+      const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')}`;
+      const res = await api.get(`/store/products/${slug}?local_date=${localDate}`);
       setData(res);
       const variants = res.product?.product_variants || [];
-      const def = variants.find((v) => v.is_default) || variants[0];
+      const def =
+        variants.find((v) => v.is_default && Number(v.stock_quantity) > 0) ||
+        variants.find((v) => Number(v.stock_quantity) > 0) ||
+        variants.find((v) => v.is_default) ||
+        variants[0];
       setSelectedVariantId(def?.id || null);
       setSelectedImageIdx(0);
       setQuantity(1);
@@ -145,7 +153,9 @@ export default function ProductDetailPage() {
       ? product.nutrition_info.trim().length > 0
       : Object.keys(product.nutrition_info).length > 0);
 
-  const filteredRelated = relatedProducts.filter((p) => p.id !== product.id).slice(0, 4);
+  const filteredRelated = relatedProducts
+    .filter((p) => p.id !== product.id && (p.product_variants || []).some((v) => v.stock_quantity > 0))
+    .slice(0, 4);
 
   function handleBuyNow() {
     if (!inStock) return;

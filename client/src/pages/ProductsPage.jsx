@@ -53,6 +53,8 @@ const emptyProduct = {
   primary_supplier_id: '',
   seo_title: '',
   seo_description: '',
+  season_start_date: '',
+  season_end_date: '',
   category_ids: [],
   ingredients: [],
 };
@@ -96,6 +98,7 @@ export default function ProductsPage() {
 
   // Archive confirm
   const [archiveTarget, setArchiveTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   // Live search / autocomplete state
   const [suggestions, setSuggestions] = useState([]);
@@ -232,6 +235,8 @@ export default function ProductsPage() {
       primary_supplier_id: product.primary_supplier_id || '',
       seo_title: product.seo_title || '',
       seo_description: product.seo_description || '',
+      season_start_date: product.season_start_date || '',
+      season_end_date: product.season_end_date || '',
       category_ids: (product.product_categories || []).map((pc) => pc.category_id),
       ingredients: (product.product_ingredients || []).map((pi) => ({
         ingredient_id: pi.ingredient_id,
@@ -251,6 +256,10 @@ export default function ProductsPage() {
 
   async function handleSaveProduct(e) {
     e.preventDefault();
+    if (form.season_start_date && form.season_end_date && form.season_end_date < form.season_start_date) {
+      setError('Season End Date cannot be earlier than Season Start Date.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -346,6 +355,18 @@ export default function ProductsPage() {
     } catch (err) {
       setError(err.message);
       setArchiveTarget(null);
+    }
+  }
+
+  async function handleDeleteProduct() {
+    if (!deleteTarget) return;
+    try {
+      await api.delete(`/products/${deleteTarget.id}`);
+      setDeleteTarget(null);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+      setDeleteTarget(null);
     }
   }
 
@@ -578,19 +599,42 @@ export default function ProductsPage() {
                       <div className="text-muted-text">{totalStock} total units</div>
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge status={p.status} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={p.status} />
+                        {(p.season_start_date || p.season_end_date) && (() => {
+                          const today = new Date().toLocaleDateString('en-CA');
+                          const isExpired = p.season_end_date && today > p.season_end_date;
+                          const isUpcoming = p.season_start_date && today < p.season_start_date;
+                          return (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                isExpired
+                                  ? 'bg-red-50 text-red-700'
+                                  : isUpcoming
+                                    ? 'bg-amber-50 text-amber-800'
+                                    : 'bg-pale-sage text-forest-green'
+                              }`}
+                            >
+                              {isExpired ? 'Season Ended' : isUpcoming ? 'Upcoming Season' : 'In Season'}
+                            </span>
+                          );
+                        })()}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
-                        <Button variant="ghost" size="sm" onClick={() => openEdit(p)}>
+                        <Button variant="ghost" size="sm" onClick={() => openEdit(p)} title="Edit product">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setArchiveTarget(p)}>
+                        <Button variant="ghost" size="sm" onClick={() => setArchiveTarget(p)} title={p.status === 'archived' ? 'Restore product' : 'Archive product'}>
                           {p.status === 'archived' ? (
                             <ArchiveRestore className="h-3.5 w-3.5 text-leaf-green" />
                           ) : (
                             <Archive className="h-3.5 w-3.5 text-muted-text" />
                           )}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(p)} title="Delete product">
+                          <Trash2 className="h-3.5 w-3.5 text-red-600" />
                         </Button>
                       </div>
                     </td>
@@ -730,6 +774,36 @@ export default function ProductsPage() {
                 })}
               </div>
             </div>
+
+            {categories.some(
+              (c) =>
+                form.category_ids.includes(c.id) &&
+                (c.slug === 'seasonal-juice' || c.name.toLowerCase() === 'seasonal juice')
+            ) && (
+              <div className="rounded-xl border border-leaf-green/30 bg-pale-sage/35 p-4">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-forest-green">
+                  Seasonal Availability Dates
+                </p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Input
+                    label="Season Start Date"
+                    type="date"
+                    value={form.season_start_date}
+                    onChange={(e) => setForm({ ...form, season_start_date: e.target.value })}
+                  />
+                  <Input
+                    label="Season End Date"
+                    type="date"
+                    min={form.season_start_date || undefined}
+                    value={form.season_end_date}
+                    onChange={(e) => setForm({ ...form, season_end_date: e.target.value })}
+                  />
+                </div>
+                <p className="mt-2 text-[11px] text-muted-text">
+                  Product will appear in Shop → Seasonal Juices only when today&apos;s local date is within this window and stock is available.
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-4 pt-1">
               <label className="flex items-center gap-2 text-sm text-charcoal">
@@ -955,6 +1029,15 @@ export default function ProductsPage() {
             : `Archive "${archiveTarget?.name}"? Historical order records remain preserved.`
         }
         confirmLabel={archiveTarget?.status === 'archived' ? 'Restore' : 'Archive'}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteProduct}
+        title="Delete Product"
+        message={`Permanently delete "${deleteTarget?.name}"? If this product has historical orders, archive it instead.`}
+        confirmLabel="Delete"
       />
     </div>
   );

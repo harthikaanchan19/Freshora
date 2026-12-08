@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Package, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, Package, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import ProductCard from '../../components/storefront/ProductCard';
 
 export default function ShopPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [products, setProducts] = useState([]);
+  const [seasonalProducts, setSeasonalProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -36,8 +37,21 @@ export default function ShopPage() {
     setMaxInput(maxPrice);
   }, [minPrice, maxPrice]);
 
+  function getLocalDateYYYYMMDD() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   useEffect(() => {
-    api.get('/store/categories').then((res) => setCategories(res.categories || [])).catch(() => {});
+    const localDate = getLocalDateYYYYMMDD();
+    api.get(`/store/categories?local_date=${localDate}`).then((res) => setCategories(res.categories || [])).catch(() => {});
+    api
+      .get(`/store/seasonal?local_date=${localDate}`)
+      .then((res) => setSeasonalProducts(res.seasonalProducts || []))
+      .catch(() => setSeasonalProducts([]));
   }, []);
 
   // Debounce search input -> URL param (300ms)
@@ -94,6 +108,7 @@ export default function ShopPage() {
     if (inStock) qs.set('in_stock', 'true');
     qs.set('page', String(page));
     qs.set('limit', '12');
+    qs.set('local_date', getLocalDateYYYYMMDD());
 
     api
       .get(`/store/products?${qs.toString()}`, { signal })
@@ -303,6 +318,32 @@ export default function ShopPage() {
             Retry
           </button>
         </div>
+      )}
+
+      {/* Seasonal Juices Section (shown when active seasonal juices are in season) */}
+      {seasonalProducts.length > 0 && (
+        <section className="mb-8 rounded-3xl border border-[#E7E6DA] bg-gradient-to-br from-[#FAF8F1] via-white to-[#EEF2E5]/65 p-5 shadow-2xs sm:p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#6F963C]/30 bg-[#EEF2E5] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#254C2B]">
+                <Sparkles className="h-3 w-3 text-[#6F963C]" />
+                Limited Harvest
+              </span>
+              <h2 className="mt-1.5 font-serif-store text-2xl text-[#193A22] sm:text-3xl">
+                Seasonal Juices
+              </h2>
+              <p className="text-xs text-[#6C7167]">
+                Freshly pressed seasonal favourites available for a limited time.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 justify-items-center gap-4 md:grid-cols-3 xl:grid-cols-4 xl:justify-items-start">
+            {seasonalProducts.map((product) => (
+              <ProductCard key={`seasonal-${product.id}`} product={product} />
+            ))}
+          </div>
+        </section>
       )}
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">

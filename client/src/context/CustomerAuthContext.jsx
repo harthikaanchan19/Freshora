@@ -10,6 +10,13 @@ export function CustomerAuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   async function fetchCustomerProfile(activeSession) {
+    const isAdminRoute =
+      typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+    if (isAdminRoute) {
+      setCustomer(null);
+      setLoading(false);
+      return null;
+    }
     if (!activeSession?.access_token) {
       setCustomer(null);
       setLoading(false);
@@ -19,7 +26,24 @@ export function CustomerAuthProvider({ children }) {
       const res = await api.get('/customer/profile', { token: activeSession.access_token });
       setCustomer(res?.customer || null);
       return res?.customer || null;
-    } catch {
+    } catch (err) {
+      if (err?.status === 401 && supabase) {
+        try {
+          const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+          if (!refreshError && refreshed?.session?.access_token) {
+            setSession(refreshed.session);
+            const retryRes = await api.get('/customer/profile', {
+              token: refreshed.session.access_token,
+            });
+            setCustomer(retryRes?.customer || null);
+            return retryRes?.customer || null;
+          }
+        } catch {
+          // Fall through to local sign-out
+        }
+        await supabase.auth.signOut({ scope: 'local' });
+        setSession(null);
+      }
       setCustomer(null);
       return null;
     } finally {
@@ -34,16 +58,17 @@ export function CustomerAuthProvider({ children }) {
     }
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data, error }) => {
+    supabase.auth.getSession().then(async ({ data, error }) => {
       if (!mounted) return;
       if (error) {
+        await supabase.auth.signOut({ scope: 'local' });
         setSession(null);
         setCustomer(null);
         setLoading(false);
         return;
       }
       setSession(data.session);
-      fetchCustomerProfile(data.session);
+      await fetchCustomerProfile(data.session);
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
@@ -67,14 +92,24 @@ export function CustomerAuthProvider({ children }) {
     };
   }, []);
 
-  async function signUp({ fullName, email, password }) {
+  async function signUp({ fullName, email, phone, password }) {
     if (!supabase) throw new Error('Supabase is not configured');
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { full_name: fullName } },
+      options: {
+        data: {
+          full_name: fullName,
+          ...(phone ? { phone } : {}),
+        },
+      },
     });
     if (error) throw error;
+    if (data?.session) {
+      setSession(data.session);
+      setLoading(true);
+      await fetchCustomerProfile(data.session);
+    }
     return data;
   }
 

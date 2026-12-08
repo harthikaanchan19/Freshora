@@ -15,6 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  normalizeIndianPhone,
+  validateAddressLine,
+  validateCityOrState,
+  validateFullName,
+  validateIndianPhone,
+  validateIndianPincode,
+} from '../../lib/validation';
 import { useCart } from '../../context/CartContext';
 import { useCustomerAuth } from '../../context/CustomerAuthContext';
 
@@ -121,13 +129,18 @@ export default function CheckoutPage() {
 
   async function handleSaveProfile(e) {
     e.preventDefault();
-    if (!profileForm.full_name.trim()) return;
+    const nameErr = validateFullName(profileForm.full_name);
+    const phoneErr = validateIndianPhone(profileForm.phone, { required: false });
+    if (nameErr || phoneErr) {
+      setError(nameErr || phoneErr);
+      return;
+    }
     setSavingProfile(true);
     setError('');
     try {
       await api.put('/customer/profile', {
         full_name: profileForm.full_name.trim(),
-        phone: profileForm.phone.trim() || null,
+        phone: profileForm.phone.trim() ? normalizeIndianPhone(profileForm.phone) : null,
       });
       await refreshProfile();
       setProfileModalOpen(false);
@@ -172,24 +185,16 @@ export default function CheckoutPage() {
     e.preventDefault();
     setAddrValidationErr('');
 
-    if (!addrForm.recipient_name.trim()) {
-      setAddrValidationErr('Full Name is required.');
-      return;
-    }
-    if (!addrForm.phone.trim() || addrForm.phone.trim().length < 7) {
-      setAddrValidationErr('Please enter a valid Phone Number.');
-      return;
-    }
-    if (!addrForm.address_line1.trim()) {
-      setAddrValidationErr('House / Flat / Building is required.');
-      return;
-    }
-    if (!addrForm.city.trim() || !addrForm.state.trim()) {
-      setAddrValidationErr('City and State are required.');
-      return;
-    }
-    if (!/^[0-9]{4,10}$/.test(addrForm.postal_code.trim())) {
-      setAddrValidationErr('PIN Code must be 4 to 10 digits.');
+    const validationMsg =
+      validateFullName(addrForm.recipient_name) ||
+      validateIndianPhone(addrForm.phone, { required: true }) ||
+      validateAddressLine(addrForm.address_line1) ||
+      validateCityOrState(addrForm.city, 'City') ||
+      validateCityOrState(addrForm.state, 'State') ||
+      validateIndianPincode(addrForm.postal_code);
+
+    if (validationMsg) {
+      setAddrValidationErr(validationMsg);
       return;
     }
 

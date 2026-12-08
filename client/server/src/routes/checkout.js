@@ -8,6 +8,7 @@ import { createAdminNotification, recordAuditLog } from '../utils/audit.js';
 import { createCustomerNotification } from '../utils/customerNotifications.js';
 import { computeEstimatedDeliveryWindow } from '../utils/deliveryEstimate.js';
 import { calculateOrderTax } from '../utils/gst.js';
+import { isValidIndianPhone, isValidIndianPincode } from '../utils/validation.js';
 import { ensureOrderInvoice } from '../utils/invoice.js';
 import { buildOrderConfirmationEmail, sendTransactionalEmail } from '../utils/email.js';
 import {
@@ -372,6 +373,12 @@ router.post(
       'Please select a valid delivery address.'
     );
     if (!address) throw new AppError('Please select a valid delivery address.', 404);
+    if (!isValidIndianPhone(address.phone)) {
+      throw new AppError('Selected delivery address must have a valid 10-digit Indian mobile number.', 400);
+    }
+    if (!isValidIndianPincode(address.postal_code)) {
+      throw new AppError('Selected delivery address must have a valid 6-digit Indian PIN code.', 400);
+    }
 
     // Serviceable delivery check when shipping & zones are configured
     const { data: shipCfg } = await supabase.from('shipping_settings').select('*').limit(1).maybeSingle();

@@ -6,15 +6,21 @@ export default function ProductCard({ product }) {
   const { isWishlisted, toggleWishlist } = useWishlist();
 
   const variants = product.product_variants || [];
-  const defaultVariant = variants.find((v) => v.is_default) || variants[0];
+  const defaultVariant =
+    variants.find((v) => v.is_default && Number(v.stock_quantity) > 0) ||
+    variants.find((v) => Number(v.stock_quantity) > 0) ||
+    variants.find((v) => v.is_default) ||
+    variants[0];
   const thumb = product.product_media?.find((m) => m.is_primary) || product.product_media?.[0];
 
   const sellingPrice = defaultVariant ? Number(defaultVariant.selling_price) : null;
   const mrp = defaultVariant?.mrp ? Number(defaultVariant.mrp) : null;
   const hasDiscount = mrp !== null && sellingPrice !== null && mrp > sellingPrice;
   const discountPct = hasDiscount ? Math.round(((mrp - sellingPrice) / mrp) * 100) : 0;
-  const inStock = variants.some((v) => v.stock_quantity > 0);
+  const inStock = variants.some((v) => v.is_active !== false && Number(v.stock_quantity) > 0);
   const wishlisted = isWishlisted(product.id);
+
+  if (!inStock) return null;
 
   return (
     <article className="group flex h-full w-full max-w-[260px] flex-col overflow-hidden rounded-[15px] border border-[#E7E6DA] bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
@@ -34,13 +40,6 @@ export default function ProductCard({ product }) {
             </div>
           )}
         </Link>
-
-        {/* Out-of-Stock Badge (Top-Left) */}
-        {!inStock && (
-          <span className="absolute top-2.5 left-2.5 rounded-full bg-[#292D27]/85 px-2.5 py-0.5 text-[10px] font-semibold text-white">
-            Out of Stock
-          </span>
-        )}
 
         {/* Wishlist Heart (Top-Right) */}
         <button

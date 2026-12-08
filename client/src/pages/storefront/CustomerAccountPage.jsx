@@ -20,6 +20,16 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  normalizeIndianPhone,
+  validateAddressLine,
+  validateCityOrState,
+  validateConfirmPassword,
+  validateFullName,
+  validateIndianPhone,
+  validateIndianPincode,
+  validatePassword,
+} from '../../lib/validation';
 import { useCustomerAuth } from '../../context/CustomerAuthContext';
 import { useWishlist } from '../../context/WishlistContext';
 
@@ -122,15 +132,17 @@ export default function CustomerAccountPage() {
   async function handleProfileSave(e) {
     e.preventDefault();
     setProfileNotice({ type: '', text: '' });
-    if (!fullName.trim()) {
-      setProfileNotice({ type: 'error', text: 'Full name is required.' });
+    const profileErr =
+      validateFullName(fullName) || validateIndianPhone(phone, { required: false });
+    if (profileErr) {
+      setProfileNotice({ type: 'error', text: profileErr });
       return;
     }
     setSavingProfile(true);
     try {
       await api.put('/customer/profile', {
         full_name: fullName.trim(),
-        phone: phone.trim() || null,
+        phone: phone.trim() ? normalizeIndianPhone(phone) : null,
       });
       await refreshProfile();
       setProfileNotice({ type: 'success', text: 'Profile updated successfully.' });
@@ -172,6 +184,17 @@ export default function CustomerAccountPage() {
 
   async function handleSaveAddress(e) {
     e.preventDefault();
+    const addrValidation =
+      validateFullName(addrForm.recipient_name) ||
+      validateIndianPhone(addrForm.phone, { required: true }) ||
+      validateAddressLine(addrForm.address_line1) ||
+      validateCityOrState(addrForm.city, 'City') ||
+      validateCityOrState(addrForm.state, 'State') ||
+      validateIndianPincode(addrForm.postal_code);
+    if (addrValidation) {
+      setAddrError(addrValidation);
+      return;
+    }
     setAddrError('');
     setSavingAddr(true);
     try {
@@ -207,12 +230,9 @@ export default function CustomerAccountPage() {
   async function handlePasswordSave(e) {
     e.preventDefault();
     setPwdNotice({ type: '', text: '' });
-    if (newPassword.length < 6) {
-      setPwdNotice({ type: 'error', text: 'Password must be at least 6 characters.' });
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPwdNotice({ type: 'error', text: 'Passwords do not match.' });
+    const pwdErr = validatePassword(newPassword) || validateConfirmPassword(newPassword, confirmPassword);
+    if (pwdErr) {
+      setPwdNotice({ type: 'error', text: pwdErr });
       return;
     }
     setSavingPwd(true);

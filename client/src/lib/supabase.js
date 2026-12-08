@@ -10,5 +10,11 @@ export const isSupabaseClientConfigured =
   !isPlaceholder(supabaseUrl) && !isPlaceholder(supabasePublishableKey);
 
 export const supabase = isSupabaseClientConfigured
-  ? createClient(supabaseUrl, supabasePublishableKey)
+  ? createClient(supabaseUrl, supabasePublishableKey, {
+      auth: {
+        autoRefreshToken: true,
+        persistSession: true,
+        detectSessionInUrl: true,
+      },
+    })
   : null;

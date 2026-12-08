@@ -9,7 +9,8 @@ const router = Router();
 const STORE_PRODUCT_SELECT = `
   id, name, slug, sku, short_description, full_description, flavour_color_hex,
   status, is_featured, is_bestseller, storage_instructions, shelf_life_info,
-  freshness_info, nutrition_info, allergen_info, seo_title, seo_description, created_at,
+  freshness_info, nutrition_info, allergen_info, seo_title, seo_description,
+  season_start_date, season_end_date, created_at,
   product_categories ( category_id, is_primary, categories:category_id ( id, name, slug ) ),
   product_variants ( id, variant_label, volume_ml, pack_quantity, sku, selling_price, mrp, stock_quantity, is_default, is_active, display_order ),
   product_media ( id, bucket_name, object_path, alt_text, display_order, is_primary ),
@@ -70,6 +71,12 @@ async function attachReviewSummaries(supabase, productsList = []) {
   });
 }
 
+export function hasAvailableStock(product) {
+  return (product?.product_variants || []).some(
+    (v) => v && v.is_active !== false && Number(v.stock_quantity) > 0
+  );
+}
+
 function sanitizeSearchTerm(raw) {
   return String(raw)
     .trim()
@@ -80,9 +87,10 @@ function sanitizeSearchTerm(raw) {
 
 router.get(
   '/home',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const supabase = getSupabaseAdmin();
     const nowIso = new Date().toISOString();
+    const localDate = resolveLocalDate(req.query.local_date);
 
     const [bannersRes, categoriesRes, productsRes, brandRes, bizRes] = await Promise.all([
       supabase
@@ -100,8 +108,7 @@ router.get(
         .from('products')
         .select(STORE_PRODUCT_SELECT)
         .eq('status', 'active')
-        .order('created_at', { ascending: false })
-        .limit(24),
+        .order('created_at', { ascending: false }),
       supabase
         .from('brand_profile')
         .select('brand_name, tagline, description, support_email, support_phone, city, state, country, website_url, instagram_url, facebook_url')
@@ -137,10 +144,11 @@ router.get(
         : null,
     }));
 
-    const activeProducts = await attachReviewSummaries(
-      supabase,
-      (productsRes.data || []).map((p) => formatStoreProduct(supabase, p))
-    );
+    const inStockActive = (productsRes.data || [])
+      .map((p) => formatStoreProduct(supabase, p))
+      .filter((p) => hasAvailableStock(p) && isWithinSeasonalWindow(p, localDate));
+
+    const activeProducts = await attachReviewSummaries(supabase, inStockActive);
     const bestsellers = activeProducts.filter((p) => p.is_bestseller).slice(0, 8);
     const featured = activeProducts.filter((p) => p.is_featured).slice(0, 8);
 
@@ -157,8 +165,9 @@ router.get(
 
 router.get(
   '/categories',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const supabase = getSupabaseAdmin();
+    const localDate = resolveLocalDate(req.query.local_date);
     const [catRes, pcRes] = await Promise.all([
       supabase
         .from('categories')
@@ -168,19 +177,27 @@ router.get(
         .order('name', { ascending: true }),
       supabase
         .from('product_categories')
-        .select('category_id, products:product_id ( id, status )'),
+        .select(
+          'category_id, product_id, products:product_id ( id, status, season_start_date, season_end_date, product_variants ( id, stock_quantity, is_active ) )'
+        ),
     ]);
 
-    const counts = {};
+    const categoryProductIds = {};
     (pcRes.data || []).forEach((row) => {
-      if (row.products?.status === 'active') {
-        counts[row.category_id] = (counts[row.category_id] || 0) + 1;
+      const prod = row.products;
+      if (
+        prod?.status === 'active' &&
+        hasAvailableStock(prod) &&
+        isWithinSeasonalWindow(prod, localDate)
+      ) {
+        if (!categoryProductIds[row.category_id]) categoryProductIds[row.category_id] = new Set();
+        categoryProductIds[row.category_id].add(row.product_id || prod.id);
       }
     });
 
     const categories = (assertSupabaseOk(catRes, 'Failed to fetch categories') || []).map((c) => ({
       ...c,
-      product_count: counts[c.id] || 0,
+      product_count: categoryProductIds[c.id]?.size || 0,
       image_url: c.image_object_path
         ? supabase.storage.from(c.image_bucket || 'product-media').getPublicUrl(c.image_object_path).data?.publicUrl
         : null,
@@ -191,6 +208,69 @@ router.get(
 );
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolveLocalDate(rawDate) {
+  const str = String(rawDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function isWithinSeasonalWindow(product, localDate) {
+  if (product.season_start_date && localDate < product.season_start_date) {
+    return false;
+  }
+  if (product.season_end_date && localDate > product.season_end_date) {
+    return false;
+  }
+  return true;
+}
+
+router.get(
+  '/seasonal',
+  asyncHandler(async (req, res) => {
+    const localDate = resolveLocalDate(req.query.local_date);
+    const supabase = getSupabaseAdmin();
+
+    const { data: seasonalCat } = await supabase
+      .from('categories')
+      .select('id')
+      .eq('slug', 'seasonal-juice')
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (!seasonalCat) {
+      return res.json({ seasonalProducts: [], localDate });
+    }
+
+    const { data: pcRows } = await supabase
+      .from('product_categories')
+      .select('product_id')
+      .eq('category_id', seasonalCat.id);
+
+    const productIds = Array.from(new Set((pcRows || []).map((r) => r.product_id)));
+    if (productIds.length === 0) {
+      return res.json({ seasonalProducts: [], localDate });
+    }
+
+    const { data: rawProducts, error } = await supabase
+      .from('products')
+      .select(STORE_PRODUCT_SELECT)
+      .in('id', productIds)
+      .eq('status', 'active')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new AppError(error.message || 'Failed to fetch seasonal juices', 500);
+    }
+
+    const formatted = (rawProducts || [])
+      .map((p) => formatStoreProduct(supabase, p))
+      .filter((p) => hasAvailableStock(p) && isWithinSeasonalWindow(p, localDate));
+
+    const seasonalProducts = await attachReviewSummaries(supabase, formatted);
+    res.json({ seasonalProducts, localDate });
+  })
+);
 
 router.get(
   '/products',
@@ -204,7 +284,9 @@ router.get(
       sort = 'newest',
       page = 1,
       limit = 12,
+      local_date,
     } = req.query;
+    const localDate = resolveLocalDate(local_date);
 
     const supabase = getSupabaseAdmin();
     let query = supabase.from('products').select(STORE_PRODUCT_SELECT).eq('status', 'active');
@@ -279,7 +361,9 @@ router.get(
     }
 
     const rawProducts = assertSupabaseOk(await query, 'Failed to fetch products');
-    let products = rawProducts.map((p) => formatStoreProduct(supabase, p));
+    let products = rawProducts
+      .map((p) => formatStoreProduct(supabase, p))
+      .filter((p) => hasAvailableStock(p) && isWithinSeasonalWindow(p, localDate));
 
     // Apply variant-level price & stock filters cleanly
     const minP = min_price !== undefined && min_price !== '' ? Number(min_price) : null;
@@ -292,7 +376,7 @@ router.get(
 
     products = products.filter((p) => {
       const variants = p.product_variants || [];
-      if (onlyInStock && !variants.some((v) => v.stock_quantity > 0)) return false;
+      if (onlyInStock && !hasAvailableStock(p)) return false;
       if (minP !== null || maxP !== null) {
         if (variants.length === 0) return false;
         const minVarPrice = Math.min(...variants.map((v) => Number(v.selling_price)));
@@ -338,6 +422,7 @@ router.get(
   '/products/:slug',
   asyncHandler(async (req, res) => {
     const supabase = getSupabaseAdmin();
+    const localDate = resolveLocalDate(req.query.local_date);
     const { data: rawProduct, error } = await supabase
       .from('products')
       .select(STORE_PRODUCT_SELECT)
@@ -369,19 +454,27 @@ router.get(
         ? Number((reviews.reduce((s, r) => s + Number(r.rating), 0) / reviewCount).toFixed(1))
         : null;
 
-    // Fetch related active products
+    // Fetch related active, in-stock products
     const { data: relatedRaw } = await supabase
       .from('products')
       .select(STORE_PRODUCT_SELECT)
       .eq('status', 'active')
       .neq('id', product.id)
-      .limit(4);
+      .order('created_at', { ascending: false })
+      .limit(24);
+
+    const relatedEligible = (relatedRaw || [])
+      .map((p) => formatStoreProduct(supabase, p))
+      .filter((p) => hasAvailableStock(p) && isWithinSeasonalWindow(p, localDate))
+      .slice(0, 4);
+
+    const relatedProducts = await attachReviewSummaries(supabase, relatedEligible);
 
     res.json({
       product,
       reviews,
       reviewSummary: { count: reviewCount, averageRating },
-      relatedProducts: (relatedRaw || []).map((p) => formatStoreProduct(supabase, p)),
+      relatedProducts,
     });
   })
 );
@@ -460,6 +553,7 @@ router.post(
 
 const ALLOWED_CONTACT_SUBJECTS = new Set([
   'Product Enquiry',
+  'Bulk or Party Orders',
   'Order Support',
   'Delivery Question',
   'Feedback',
